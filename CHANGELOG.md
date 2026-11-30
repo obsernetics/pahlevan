@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.8.3] - 2026-11-30
+
+### Added
+
+- `TestVMShellMonitorReadlineIsCaptured` in `pkg/ebpf/vmload_test.go`: a
+  VM-gated test that attaches the shell monitor's `readline` uretprobe to a
+  real `bash` binary, drives it through a pty (readline only fires on an
+  interactive read), and asserts the captured line, comm and cgroup id come
+  from the kernel. The other six eBPF programs already had this kind of
+  test; the shell monitor only had `parseShellEvent` covered against
+  hand-built records.
+
+### Changed
+
+- Bumped `k8s.io/api`, `k8s.io/apimachinery`, `k8s.io/apiextensions-apiserver`,
+  `k8s.io/cli-runtime` and `k8s.io/client-go` to v0.37.3, and
+  `github.com/charmbracelet/bubbles` to v1.0.1, `bubbletea` to v1.3.11 and
+  `lipgloss` to v1.1.1 (all patch releases; `controller-runtime` stays at
+  v0.25.3, unaffected). `github.com/creack/pty` is now a direct dependency,
+  used to drive the new VM test above.
+- Trimmed README prose and fixed broken badges.
+
 ## [3.8.2] - 2026-11-23
 
 ### Fixed
