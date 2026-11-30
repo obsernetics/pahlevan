@@ -196,14 +196,6 @@ jobs:
         with:
           go-version: ${{ env.GO_VERSION }}
 
-      - name: TEMP debug sitegen diff
-        run: |
-          git --version
-          git tag --list "v*" | sort -V
-          go run ./hack/sitegen -write || true
-          git --no-pager diff --stat -- pages/ docs/ CHANGELOG.md || true
-          git --no-pager diff -- pages/changelog.html || true
-
       # -p is left at its default, which is GOMAXPROCS, which is the hosted
       # runner's 4 vCPUs. Forcing it higher does not help: 40 test packages
       # against 4 cores is already saturated, and each extra concurrent package
