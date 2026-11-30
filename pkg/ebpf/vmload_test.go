@@ -17,6 +17,7 @@ import (
 	"github.com/cilium/ebpf/link"
 	"github.com/cilium/ebpf/ringbuf"
 	"github.com/cilium/ebpf/rlimit"
+	"github.com/creack/pty"
 	"github.com/obsernetics/pahlevan/pkg/seccomp"
 )
 
@@ -2924,5 +2925,129 @@ func TestVMGenericKprobeSelectorsFilter(t *testing.T) {
 			t.Logf("selector uid==%d matched, args[0]=%#x", os.Getuid(), ev.Args[0])
 			return
 		}
+	}
+}
+
+// startInteractiveBash runs bash attached to a real pty and forces interactive
+// mode with -i, so it reads every line through GNU readline exactly as a
+// container's own bash would at an attacker's prompt. --norc/--noprofile keep
+// the run deterministic: no startup file on the VM image can add or suppress
+// a readline call.
+func startInteractiveBash(bashPath string) (*os.File, *exec.Cmd, error) {
+	cmd := exec.Command(bashPath, "--norc", "--noprofile", "-i")
+	cmd.Env = append(os.Environ(), "PS1=$ ")
+	ptmx, err := pty.Start(cmd)
+	if err != nil {
+		return nil, nil, err
+	}
+	return ptmx, cmd, nil
+}
+
+// TestVMShellMonitorReadlineIsCaptured proves the one hook with no BPF LSM
+// dependency: a uretprobe on readline inside a real bash binary, attached the
+// same way shellmonitor.go attaches it. Shell builtins - cd, export, history -c
+// - produce no exec, no open and no connect, so this is the only path that sees
+// them at all; a non-interactive exec of the same binary never calls readline,
+// which is exactly why the VM drives it through a pty. VM-only.
+func TestVMShellMonitorReadlineIsCaptured(t *testing.T) {
+	if os.Getenv("PAHLEVAN_EBPF_VM_TEST") != "1" {
+		t.Skip("set PAHLEVAN_EBPF_VM_TEST=1 to run (VM only; never on the host)")
+	}
+	bashPath, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skipf("bash (built with readline) not found on this VM: %v", err)
+	}
+	if err := rlimit.RemoveMemlock(); err != nil {
+		t.Fatalf("RemoveMemlock: %v", err)
+	}
+
+	spec, err := LoadShellMonitor()
+	if err != nil {
+		t.Fatalf("LoadShellMonitor: %v", err)
+	}
+	coll, err := ebpf.NewCollection(spec)
+	if err != nil {
+		var ve *ebpf.VerifierError
+		if errors.As(err, &ve) {
+			t.Fatalf("NewCollection verifier error: %+v", ve)
+		}
+		t.Fatalf("NewCollection: %v", err)
+	}
+	defer coll.Close()
+
+	prog := coll.Programs["handle_readline"]
+	if prog == nil {
+		t.Fatal("program handle_readline not found in collection")
+	}
+
+	ex, err := link.OpenExecutable(bashPath)
+	if err != nil {
+		t.Fatalf("OpenExecutable(%s): %v", bashPath, err)
+	}
+	l, err := ex.Uretprobe("readline", prog, nil)
+	if err != nil {
+		t.Fatalf("attaching uretprobe on readline in %s: %v", bashPath, err)
+	}
+	defer l.Close()
+
+	// Mirrors setShellEnabledLocked: the program observes nothing until the
+	// monitor is turned on, same as the real agent would do before tracing.
+	var cfgKey uint32
+	var enabled uint32 = 1
+	if err := coll.Maps["shell_config"].Put(&cfgKey, &enabled); err != nil {
+		t.Fatalf("enabling shell_config: %v", err)
+	}
+
+	rd, err := ringbuf.NewReader(coll.Maps["shell_events"])
+	if err != nil {
+		t.Fatalf("ringbuf.NewReader(shell_events): %v", err)
+	}
+	defer rd.Close()
+
+	ptmx, cmd, err := startInteractiveBash(bashPath)
+	if err != nil {
+		t.Fatalf("starting interactive bash under a pty: %v", err)
+	}
+	defer func() {
+		_ = cmd.Process.Kill()
+		_ = ptmx.Close()
+		_ = cmd.Wait()
+	}()
+
+	const sentinel = "pahlevan-vm-shell-sentinel"
+	go func() {
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			_, _ = ptmx.Write([]byte("echo " + sentinel + "\n"))
+			time.Sleep(200 * time.Millisecond)
+		}
+	}()
+
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if time.Now().After(deadline) {
+			t.Fatal("no shell event carrying the sentinel command was observed")
+		}
+		rd.SetDeadline(time.Now().Add(2 * time.Second))
+		rec, err := rd.Read()
+		if err != nil {
+			continue
+		}
+		ev := parseShellEvent(rec.RawSample)
+		if ev == nil {
+			t.Fatalf("failed to parse shell event from %d bytes", len(rec.RawSample))
+		}
+		if !strings.Contains(ev.Line, sentinel) {
+			continue
+		}
+		if ev.CgroupID == 0 {
+			t.Errorf("expected non-zero cgroup id (real attribution), got 0")
+		}
+		if ev.Comm == "" {
+			t.Errorf("expected non-empty comm")
+		}
+		t.Logf("observed shell event: comm=%q uid=%d cgroup=%d line=%q",
+			ev.Comm, ev.UID, ev.CgroupID, ev.Line)
+		return
 	}
 }
