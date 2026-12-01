@@ -2,8 +2,8 @@ apiVersion: v2
 name: pahlevan-operator
 description: A Helm chart for Pahlevan eBPF-based Kubernetes Security Operator
 type: application
-version: 3.8.3
-appVersion: "v3.8.3"
+version: 3.9.0
+appVersion: "v3.9.0"
 
 keywords:
   - security
@@ -27,7 +27,7 @@ annotations:
   licenses: Apache-2.0
   images: |
     - name: pahlevan
-      image: ghcr.io/obsernetics/pahlevan:v3.8.3
+      image: ghcr.io/obsernetics/pahlevan:v3.9.0
 
 dependencies: []
 

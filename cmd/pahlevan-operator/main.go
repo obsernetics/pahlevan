@@ -15,15 +15,18 @@ package main
 import (
 	"context"
 	"flag"
+	"fmt"
 	"os"
 	"time"
 
+	"github.com/go-logr/logr"
 	"github.com/obsernetics/pahlevan/pkg/observability"
 
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
@@ -53,62 +56,55 @@ func init() {
 	utilruntime.Must(policyv1beta1.AddToScheme(scheme))
 }
 
-func main() {
-	var (
-		metricsAddr          string
-		probeAddr            string
-		enableLeaderElection bool
-		observabilityExports string
-	)
+// operatorFlags holds every command-line flag pahlevan-operator accepts.
+// Parsing is split out from main so the defaults and flag names are
+// unit-testable without starting a manager.
+type operatorFlags struct {
+	metricsAddr          string
+	probeAddr            string
+	enableLeaderElection bool
+	observabilityExports string
+	zapOpts              zap.Options
+}
 
-	flag.StringVar(&metricsAddr, "metrics-bind-address", ":8080", "The address the metric endpoint binds to.")
-	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "The address the probe endpoint binds to.")
-	flag.BoolVar(&enableLeaderElection, "leader-elect", true,
+// parseOperatorFlags parses args (typically os.Args[1:]) against a fresh
+// FlagSet and returns the resulting configuration.
+func parseOperatorFlags(fs *flag.FlagSet, args []string) *operatorFlags {
+	f := &operatorFlags{zapOpts: zap.Options{Development: true}}
+
+	fs.StringVar(&f.metricsAddr, "metrics-bind-address", ":8080", "The address the metric endpoint binds to.")
+	fs.StringVar(&f.probeAddr, "health-probe-bind-address", ":8081", "The address the probe endpoint binds to.")
+	fs.BoolVar(&f.enableLeaderElection, "leader-elect", true,
 		"Enable leader election to ensure a single active operator.")
-	flag.StringVar(&observabilityExports, "observability-exports", "prometheus,otel",
+	fs.StringVar(&f.observabilityExports, "observability-exports", "prometheus,otel",
 		"Comma-separated list of observability exports (prometheus,otel,datadog).")
+	f.zapOpts.BindFlags(fs)
 
-	opts := zap.Options{Development: true}
-	opts.BindFlags(flag.CommandLine)
-	flag.Parse()
+	_ = fs.Parse(args)
+	return f
+}
 
-	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&opts)))
+// runnableManager is the subset of manager.Manager that registerRunnables
+// needs, narrow enough to be satisfied by a test double so the wiring logic
+// is testable without a running controller-runtime manager.
+type runnableManager interface {
+	Add(manager.Runnable) error
+	AddHealthzCheck(name string, check healthz.Checker) error
+	AddReadyzCheck(name string, check healthz.Checker) error
+	GetClient() client.Client
+}
 
-	observabilityManager, err := observability.NewManager(observabilityExports)
-	if err != nil {
-		setupLog.Error(err, "unable to setup observability")
-		os.Exit(1)
-	}
-	defer func() { _ = observabilityManager.Shutdown() }()
-
-	// os.Exit skips deferred calls, so a fatal startup error would drop every
-	// buffered span and metric - precisely the evidence needed to work out why
-	// startup failed. Fatal errors after this point go through fatalf instead.
-	fatalf := func(err error, msg string) {
-		setupLog.Error(err, msg)
-		_ = observabilityManager.Shutdown()
-		os.Exit(1)
-	}
-
-	mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), ctrl.Options{
-		Scheme:                        scheme,
-		Metrics:                       metricsserver.Options{BindAddress: metricsAddr},
-		HealthProbeBindAddress:        probeAddr,
-		LeaderElection:                enableLeaderElection,
-		LeaderElectionID:              "pahlevan-operator-lock",
-		LeaderElectionReleaseOnCancel: true,
-	})
-	if err != nil {
-		fatalf(err, "unable to start manager")
-	}
-
+// registerRunnables wires the operator's control-plane runnables and health
+// checks onto mgr. Extracted from main so the registration order and error
+// wrapping are testable with a fake manager.
+func registerRunnables(mgr runnableManager, log logr.Logger) error {
 	// Control plane: ensure the CEL ValidatingAdmissionPolicy hardening baseline
 	// exists (in-process admission, no webhook/certs). Runs after cache sync.
 	if err := mgr.Add(manager.RunnableFunc(func(ctx context.Context) error {
-		ensureAdmissionOnce(ctx, setupLog, mgr.GetClient())
+		ensureAdmissionOnce(ctx, log, mgr.GetClient())
 		return nil
 	})); err != nil {
-		fatalf(err, "unable to add admission runnable")
+		return fmt.Errorf("unable to add admission runnable: %w", err)
 	}
 
 	// Derived admission: rules generated from what each workload was observed
@@ -121,24 +117,88 @@ func main() {
 	if err := mgr.Add(manager.RunnableFunc(func(ctx context.Context) error {
 		ticker := time.NewTicker(derivedAdmissionInterval)
 		defer ticker.Stop()
-		reconcileDerivedAdmissionOnce(ctx, setupLog, mgr.GetClient())
+		reconcileDerivedAdmissionOnce(ctx, log, mgr.GetClient())
 		for {
 			select {
 			case <-ctx.Done():
 				return nil
 			case <-ticker.C:
-				reconcileDerivedAdmissionOnce(ctx, setupLog, mgr.GetClient())
+				reconcileDerivedAdmissionOnce(ctx, log, mgr.GetClient())
 			}
 		}
 	})); err != nil {
-		fatalf(err, "unable to add derived admission runnable")
+		return fmt.Errorf("unable to add derived admission runnable: %w", err)
 	}
 
 	if err := mgr.AddHealthzCheck("healthz", healthz.Ping); err != nil {
-		fatalf(err, "unable to set up health check")
+		return fmt.Errorf("unable to set up health check: %w", err)
 	}
 	if err := mgr.AddReadyzCheck("readyz", healthz.Ping); err != nil {
-		fatalf(err, "unable to set up ready check")
+		return fmt.Errorf("unable to set up ready check: %w", err)
+	}
+
+	return nil
+}
+
+// buildManagerOptions translates parsed flags into controller-runtime
+// manager options. Pure and side-effect free, so it is testable without
+// a Kubernetes connection.
+func buildManagerOptions(f *operatorFlags) ctrl.Options {
+	return ctrl.Options{
+		Scheme:                        scheme,
+		Metrics:                       metricsserver.Options{BindAddress: f.metricsAddr},
+		HealthProbeBindAddress:        f.probeAddr,
+		LeaderElection:                f.enableLeaderElection,
+		LeaderElectionID:              "pahlevan-operator-lock",
+		LeaderElectionReleaseOnCancel: true,
+	}
+}
+
+// setupObservability creates the operator's observability manager from the
+// parsed exports flag. Extracted so the call is testable independent of
+// main's os.Exit-on-error wiring.
+func setupObservability(exports string) (*observability.Manager, error) {
+	return observability.NewManager(exports)
+}
+
+// newFatalHandler returns a function that logs err/msg, best-effort runs
+// shutdown, and then calls exitFunc(1). Extracted from main as a
+// higher-order function so the wiring - log, then shut down observability,
+// then exit - is testable with a fake exit function instead of actually
+// terminating the process.
+//
+// os.Exit skips deferred calls, so a fatal startup error would otherwise drop
+// every buffered span and metric - precisely the evidence needed to work out
+// why startup failed. That is why shutdown runs here rather than via defer.
+func newFatalHandler(log logr.Logger, shutdown func() error, exitFunc func(int)) func(error, string) {
+	return func(err error, msg string) {
+		log.Error(err, msg)
+		_ = shutdown()
+		exitFunc(1)
+	}
+}
+
+func main() {
+	f := parseOperatorFlags(flag.CommandLine, os.Args[1:])
+
+	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&f.zapOpts)))
+
+	observabilityManager, err := setupObservability(f.observabilityExports)
+	if err != nil {
+		setupLog.Error(err, "unable to setup observability")
+		os.Exit(1)
+	}
+	defer func() { _ = observabilityManager.Shutdown() }()
+
+	fatalf := newFatalHandler(setupLog, observabilityManager.Shutdown, os.Exit)
+
+	mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), buildManagerOptions(f))
+	if err != nil {
+		fatalf(err, "unable to start manager")
+	}
+
+	if err := registerRunnables(mgr, setupLog); err != nil {
+		fatalf(err, "unable to configure operator runnables")
 	}
 
 	setupLog.Info("starting pahlevan-operator")

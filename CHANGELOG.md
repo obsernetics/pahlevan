@@ -7,6 +7,47 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.9.0] - 2026-12-01
+
+### Added
+
+- `pkg/auditlog`: parses the Kubernetes API server's audit webhook payload
+  into normalized events and filters to what the examples in ROADMAP.md
+  actually call out - a pod exec or attach, a secret read, a role or role
+  binding change - rather than the constant stream of get, list and watch
+  calls every controller and `kubectl` command makes. The first step toward
+  "Kubernetes audit-log ingestion": a parser and a filter, not yet a
+  correlation engine, and nothing in this tree runs it as a webhook backend
+  yet.
+
+### Changed
+
+- `cmd/pahlevan-operator`, `cmd/pahlevan-agent` and `cmd/pahlevan-dashboard`:
+  extracted flag parsing, fatal-error handling, and (agent) the uninstall
+  path and gRPC auth construction, and (dashboard) Kubernetes client and
+  server construction, into named functions each with their own tests. No
+  flag, default or externally visible behavior changed. Coverage for these
+  three packages rose from 30.0% / 52.7% / 32.4% to 74.6% / 63.0% / 79.3%,
+  by making previously-inline startup wiring testable rather than by testing
+  around it.
+- `ROADMAP.md`: moved "Kubernetes audit-log ingestion" from Planned to In
+  progress to match `pkg/auditlog` above, and removed a stale "Later" entry
+  asking for "a real OpenTelemetry path" - the `TracerProvider` it described
+  (zero span processors, no span ever started) was already replaced; the
+  "Done" section above it has said so since the tracing work shipped, and
+  the stale entry contradicted it.
+
+### Removed
+
+- `pkg/discovery` and `test/integration`: an unwired `ContainerTracker`
+  subsystem and the Ginkgo integration suite that was its only caller. The
+  suite's bootstrap (`suite_test.go.disabled`) was already disabled pending
+  envtest binaries this tree does not provide, so `make test-integration`
+  silently ran zero tests, and nothing besides that non-running suite ever
+  imported `pkg/discovery`. Dropped `github.com/onsi/ginkgo/v2` and
+  `github.com/onsi/gomega` as direct dependencies, since the suite was their
+  only user, and removed the `make test-integration` target.
+
 ## [3.8.3] - 2026-11-30
 
 ### Added

@@ -78,142 +78,205 @@ func init() {
 	utilruntime.Must(policyv1beta1.AddToScheme(scheme))
 }
 
-func main() {
-	var (
-		metricsAddr          string
-		probeAddr            string
-		learningWindowDur    time.Duration
-		enforcementDelay     time.Duration
-		observabilityExports string
-		nodeName             string
-		seccompDir           string
-		exportFile           string
-		exportWebhook        string
-		exportDenialsOnly    bool
-		metricsDetail        string
-		seccompRoot          string
-		grpcAddr             string
-		otlpEndpoint         string
-		otlpInsecure         bool
-		grpcTLSCert          string
-		grpcTLSKey           string
-		grpcClientCA         string
-		grpcToken            string
-		podNamespace         string
-		podName              string
-		traceShells          bool
-		grpcInsecure         bool
-		slackWebhook         string
-		pagerDutyKey         string
-		pagerDutySeverity    string
-		notifyTemplateURL    string
-		notifyTemplate       string
-		notifyAllEvents      bool
-		notifyDedupe         time.Duration
-		pinRoot              string
-		teardownPins         bool
-		restoreFromProfiles  bool
-	)
+// agentFlags holds every command-line flag pahlevan-agent accepts. Parsing
+// is split out from main so the defaults and flag names are unit-testable
+// without starting the eBPF data plane or a controller-runtime manager.
+type agentFlags struct {
+	metricsAddr          string
+	probeAddr            string
+	learningWindowDur    time.Duration
+	enforcementDelay     time.Duration
+	observabilityExports string
+	nodeName             string
+	seccompDir           string
+	exportFile           string
+	exportWebhook        string
+	exportDenialsOnly    bool
+	metricsDetail        string
+	seccompRoot          string
+	grpcAddr             string
+	otlpEndpoint         string
+	otlpInsecure         bool
+	grpcTLSCert          string
+	grpcTLSKey           string
+	grpcClientCA         string
+	grpcToken            string
+	podNamespace         string
+	podName              string
+	traceShells          bool
+	grpcInsecure         bool
+	slackWebhook         string
+	pagerDutyKey         string
+	pagerDutySeverity    string
+	notifyTemplateURL    string
+	notifyTemplate       string
+	notifyAllEvents      bool
+	notifyDedupe         time.Duration
+	pinRoot              string
+	teardownPins         bool
+	restoreFromProfiles  bool
+	zapOpts              zap.Options
+}
 
-	flag.StringVar(&metricsAddr, "metrics-bind-address", ":8080", "The address the metric endpoint binds to.")
-	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "The address the probe endpoint binds to.")
-	flag.DurationVar(&learningWindowDur, "learning-window", 5*time.Minute,
+// parseAgentFlags parses args against a fresh FlagSet and returns the
+// resulting configuration.
+func parseAgentFlags(fs *flag.FlagSet, args []string) *agentFlags {
+	f := &agentFlags{zapOpts: zap.Options{Development: true}}
+
+	fs.StringVar(&f.metricsAddr, "metrics-bind-address", ":8080", "The address the metric endpoint binds to.")
+	fs.StringVar(&f.probeAddr, "health-probe-bind-address", ":8081", "The address the probe endpoint binds to.")
+	fs.DurationVar(&f.learningWindowDur, "learning-window", 5*time.Minute,
 		"Duration for learning phase before switching to enforcement.")
-	flag.DurationVar(&enforcementDelay, "enforcement-delay", 30*time.Second,
+	fs.DurationVar(&f.enforcementDelay, "enforcement-delay", 30*time.Second,
 		"Delay before starting enforcement after learning phase.")
-	flag.StringVar(&observabilityExports, "observability-exports", "prometheus,otel",
+	fs.StringVar(&f.observabilityExports, "observability-exports", "prometheus,otel",
 		"Comma-separated list of observability exports (prometheus,otel,datadog).")
-	flag.StringVar(&nodeName, "node-name", os.Getenv("PAHLEVAN_NODE_NAME"),
+	fs.StringVar(&f.nodeName, "node-name", os.Getenv("PAHLEVAN_NODE_NAME"),
 		"Name of the node this agent runs on (defaults to $PAHLEVAN_NODE_NAME).")
-	flag.StringVar(&seccompDir, "seccomp-dir", os.Getenv("PAHLEVAN_SECCOMP_DIR"),
+	fs.StringVar(&f.seccompDir, "seccomp-dir", os.Getenv("PAHLEVAN_SECCOMP_DIR"),
 		"Directory to write learned seccomp profiles for use as pod localhostProfiles (empty disables).")
-	flag.StringVar(&exportFile, "export-file", os.Getenv("PAHLEVAN_EXPORT_FILE"),
+	fs.StringVar(&f.exportFile, "export-file", os.Getenv("PAHLEVAN_EXPORT_FILE"),
 		"Write JSON-lines security events to this file for `pahlevan events` and log shippers (empty disables).")
-	flag.StringVar(&exportWebhook, "export-webhook", os.Getenv("PAHLEVAN_EXPORT_WEBHOOK"),
+	fs.StringVar(&f.exportWebhook, "export-webhook", os.Getenv("PAHLEVAN_EXPORT_WEBHOOK"),
 		"POST batched JSON security events to this URL (empty disables).")
-	flag.StringVar(&grpcAddr, "grpc-bind-address", "",
+	fs.StringVar(&f.grpcAddr, "grpc-bind-address", "",
 		"Address for the gRPC event stream (for example :9090). Empty disables it. "+
 			"Clients subscribe with `pahlevan events --grpc <addr>`.")
-	flag.StringVar(&seccompRoot, "seccomp-root", "/var/lib/kubelet/seccomp",
+	fs.StringVar(&f.seccompRoot, "seccomp-root", "/var/lib/kubelet/seccomp",
 		"The kubelet's seccomp root. Only used to render the localhostProfile value "+
 			"reported on ContainerProfile; the agent never reads this path.")
-	flag.StringVar(&metricsDetail, "metrics-detail", "basic",
+	fs.StringVar(&f.metricsDetail, "metrics-detail", "basic",
 		"Metrics cardinality: basic (aggregate, default) or high (adds per-container, "+
 			"per-syscall and per-path series - expensive across a fleet).")
-	flag.BoolVar(&exportDenialsOnly, "export-denials-only", true,
+	fs.BoolVar(&f.exportDenialsOnly, "export-denials-only", true,
 		"Export only in-kernel denials rather than every observation.")
-	flag.StringVar(&grpcTLSCert, "grpc-tls-cert", os.Getenv("PAHLEVAN_GRPC_TLS_CERT"),
+	fs.StringVar(&f.grpcTLSCert, "grpc-tls-cert", os.Getenv("PAHLEVAN_GRPC_TLS_CERT"),
 		"Server certificate for the gRPC event stream. Without it the stream is plaintext, "+
 			"and it carries every denial on the node.")
-	flag.StringVar(&grpcTLSKey, "grpc-tls-key", os.Getenv("PAHLEVAN_GRPC_TLS_KEY"),
+	fs.StringVar(&f.grpcTLSKey, "grpc-tls-key", os.Getenv("PAHLEVAN_GRPC_TLS_KEY"),
 		"Private key matching --grpc-tls-cert.")
-	flag.StringVar(&grpcClientCA, "grpc-client-ca", os.Getenv("PAHLEVAN_GRPC_CLIENT_CA"),
+	fs.StringVar(&f.grpcClientCA, "grpc-client-ca", os.Getenv("PAHLEVAN_GRPC_CLIENT_CA"),
 		"CA that subscribers' client certificates must be signed by (mTLS). Without it, "+
 			"TLS encrypts the stream but authenticates nobody.")
-	flag.BoolVar(&grpcInsecure, "grpc-insecure", false,
+	fs.BoolVar(&f.grpcInsecure, "grpc-insecure", false,
 		"Permit a plaintext, unauthenticated gRPC listener. Without this the listener refuses "+
 			"to start unless TLS or a bearer token is configured, because the stream carries "+
 			"every denial on the node. Set it only when the listener is genuinely unreachable.")
-	flag.StringVar(&grpcToken, "grpc-token", os.Getenv("PAHLEVAN_GRPC_TOKEN"),
+	fs.StringVar(&f.grpcToken, "grpc-token", os.Getenv("PAHLEVAN_GRPC_TOKEN"),
 		"Bearer token required on every gRPC call. Requires TLS: on a plaintext "+
 			"connection the token is sent in cleartext and protects nothing.")
-	flag.StringVar(&otlpEndpoint, "otlp-endpoint", os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT"),
+	fs.StringVar(&f.otlpEndpoint, "otlp-endpoint", os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT"),
 		"OpenTelemetry collector address for security events as OTLP logs, for example "+
 			"otel-collector:4317. This is how events reach Loki in an LGTM stack. Empty disables it.")
-	flag.BoolVar(&otlpInsecure, "otlp-insecure", true,
+	fs.BoolVar(&f.otlpInsecure, "otlp-insecure", true,
 		"Disable TLS to the OTLP collector. The default suits an in-cluster collector "+
 			"reached over the pod network.")
-	flag.StringVar(&podNamespace, "pod-namespace", os.Getenv("PAHLEVAN_POD_NAMESPACE"),
+	fs.StringVar(&f.podNamespace, "pod-namespace", os.Getenv("PAHLEVAN_POD_NAMESPACE"),
 		"This agent pod's namespace, from the downward API. Used as an OpenTelemetry "+
 			"resource attribute so metrics, traces and logs correlate in Grafana.")
-	flag.StringVar(&slackWebhook, "notify-slack-webhook", os.Getenv("PAHLEVAN_SLACK_WEBHOOK"),
+	fs.StringVar(&f.slackWebhook, "notify-slack-webhook", os.Getenv("PAHLEVAN_SLACK_WEBHOOK"),
 		"Slack incoming-webhook URL. Posts a formatted message per batch of denials, "+
 			"grouped and deduplicated, rather than the raw event envelope --export-webhook sends.")
-	flag.StringVar(&pagerDutyKey, "notify-pagerduty-key", os.Getenv("PAHLEVAN_PAGERDUTY_KEY"),
+	fs.StringVar(&f.pagerDutyKey, "notify-pagerduty-key", os.Getenv("PAHLEVAN_PAGERDUTY_KEY"),
 		"PagerDuty Events API v2 routing key. Raises one incident per distinct finding, "+
 			"keyed so the same problem re-triggers rather than opening another.")
-	flag.StringVar(&pagerDutySeverity, "notify-pagerduty-severity", "error",
+	fs.StringVar(&f.pagerDutySeverity, "notify-pagerduty-severity", "error",
 		"PagerDuty severity: critical, error, warning or info.")
-	flag.StringVar(&notifyTemplateURL, "notify-template-url", "",
+	fs.StringVar(&f.notifyTemplateURL, "notify-template-url", "",
 		"Destination for the templated notifier, for anything that is not Slack or PagerDuty.")
-	flag.StringVar(&notifyTemplate, "notify-template", "",
+	fs.StringVar(&f.notifyTemplate, "notify-template", "",
 		"Go text/template rendered into the body POSTed to --notify-template-url. "+
 			"Helpers: summary, workload, subject, json, truncate, upper, lower, join.")
-	flag.BoolVar(&notifyAllEvents, "notify-all-events", false,
+	fs.BoolVar(&f.notifyAllEvents, "notify-all-events", false,
 		"Send observations to the notifiers as well as denials. Off by default: a channel "+
 			"receiving one message per file open is a channel that gets muted.")
-	flag.DurationVar(&notifyDedupe, "notify-dedupe-window", export.DefaultDedupeWindow,
+	fs.DurationVar(&f.notifyDedupe, "notify-dedupe-window", export.DefaultDedupeWindow,
 		"Suppress a repeat of an identical finding for this long. Negative disables it.")
-	flag.BoolVar(&traceShells, "trace-shell-commands", false,
+	fs.BoolVar(&f.traceShells, "trace-shell-commands", false,
 		"Capture commands typed at interactive shell prompts inside governed containers, "+
 			"via a uretprobe on readline. Off by default: recording what a person types is a "+
 			"decision an operator makes deliberately. Shells without readline (dash, busybox) "+
 			"cannot be probed and are unaffected.")
-	flag.StringVar(&pinRoot, "pin-root", ebpf.DefaultPinRoot(),
+	fs.StringVar(&f.pinRoot, "pin-root", ebpf.DefaultPinRoot(),
 		"bpffs directory holding this installation's pinned programs, maps and links. "+
 			"Pinning is what keeps enforcement attached across an agent restart - a rolling "+
 			"update, an OOM kill, an eviction - so the node is never left unenforced and the "+
 			"learned allow-sets are not lost. Empty disables pinning, and enforcement then "+
 			"stops the moment this process exits.")
-	flag.BoolVar(&teardownPins, "teardown-pinned-state", false,
+	fs.BoolVar(&f.teardownPins, "teardown-pinned-state", false,
 		"Detach everything Pahlevan has pinned under --pin-root and exit. This is the "+
 			"UNINSTALL path: it leaves the node with no Pahlevan programs in the kernel. "+
 			"Normal pod termination deliberately does NOT do this, because detaching on "+
 			"every SIGTERM is exactly what makes a rolling update leave nodes unprotected.")
-	flag.BoolVar(&restoreFromProfiles, "restore-from-profiles", true,
+	fs.BoolVar(&f.restoreFromProfiles, "restore-from-profiles", true,
 		"When pinned state could not be adopted, rebuild the learned allow-sets from the "+
 			"published ContainerProfile resources for this node. A lossy fallback for nodes "+
 			"without bpffs: the profiles record paths but not write intent, and destinations "+
 			"but not transport, so it restores reads and TCP only.")
-	flag.StringVar(&podName, "pod-name", os.Getenv("PAHLEVAN_POD_NAME"),
+	fs.StringVar(&f.podName, "pod-name", os.Getenv("PAHLEVAN_POD_NAME"),
 		"This agent pod's name, from the downward API. Becomes service.instance.id, "+
 			"without which every agent in the DaemonSet collapses into one series.")
+	f.zapOpts.BindFlags(fs)
 
-	opts := zap.Options{Development: true}
-	opts.BindFlags(flag.CommandLine)
-	flag.Parse()
+	_ = fs.Parse(args)
+	return f
+}
 
-	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&opts)))
+// newFatalHandler returns a function that logs err/msg, best-effort runs
+// shutdown, and then calls exitFunc(1). Extracted from main as a
+// higher-order function so the wiring - log, then shut down observability,
+// then exit - is testable with a fake exit function instead of actually
+// terminating the process.
+//
+// os.Exit skips deferred calls, so a fatal startup error would otherwise drop
+// every buffered span and metric - precisely the evidence needed to work out
+// why startup failed. That is why shutdown runs here rather than via defer.
+func newFatalHandler(log logr.Logger, shutdown func() error, exitFunc func(int)) func(error, string) {
+	return func(err error, msg string) {
+		log.Error(err, msg)
+		_ = shutdown()
+		exitFunc(1)
+	}
+}
+
+// handleTeardown runs the uninstall path: detaching everything Pahlevan has
+// pinned under root, leaving the node with no Pahlevan programs in the
+// kernel. Extracted from main so the success/failure logging decision is
+// testable independent of os.Exit.
+func handleTeardown(root string, log logr.Logger) error {
+	if err := ebpf.PurgePinnedState(root); err != nil {
+		log.Error(err, "unable to tear down pinned eBPF state", "root", root)
+		return err
+	}
+	log.Info("pinned eBPF state removed; no Pahlevan programs remain attached on this node",
+		"root", root)
+	return nil
+}
+
+// buildGRPCAuth translates the gRPC flags into an AuthConfig and validates
+// it. Validated here rather than at the first connection: a half-configured
+// setup that silently falls back to plaintext is how a stream ends up
+// unencrypted while its operator believes otherwise.
+func buildGRPCAuth(f *agentFlags) (grpcapi.AuthConfig, error) {
+	auth := grpcapi.AuthConfig{
+		TLS: grpcapi.TLSConfig{
+			CertFile:     f.grpcTLSCert,
+			KeyFile:      f.grpcTLSKey,
+			ClientCAFile: f.grpcClientCA,
+		},
+		Token:         f.grpcToken,
+		AllowInsecure: f.grpcInsecure,
+	}
+	if err := auth.Validate(); err != nil {
+		return grpcapi.AuthConfig{}, err
+	}
+	return auth, nil
+}
+
+func main() {
+	f := parseAgentFlags(flag.CommandLine, os.Args[1:])
+
+	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&f.zapOpts)))
 
 	// The uninstall path, and nothing else reaches it.
 	//
@@ -223,20 +286,17 @@ func main() {
 	// Run this once per node when uninstalling; the DaemonSet's own
 	// termination must never invoke it, or every update would detach
 	// everything on every node all over again.
-	if teardownPins {
+	if f.teardownPins {
 		// Deliberately before the observability manager exists: there is
 		// nothing buffered to flush on this path, and an uninstall must not
 		// depend on a collector being reachable.
-		if err := ebpf.PurgePinnedState(pinRoot); err != nil {
-			setupLog.Error(err, "unable to tear down pinned eBPF state", "root", pinRoot)
+		if err := handleTeardown(f.pinRoot, setupLog); err != nil {
 			os.Exit(1)
 		}
-		setupLog.Info("pinned eBPF state removed; no Pahlevan programs remain attached on this node",
-			"root", pinRoot)
 		return
 	}
 
-	if nodeName == "" {
+	if f.nodeName == "" {
 		setupLog.Info("warning: node name is empty; set --node-name or PAHLEVAN_NODE_NAME for correct node-scoped behavior")
 	}
 
@@ -244,30 +304,23 @@ func main() {
 	// and Mimir on shared labels; if the metrics say node=X and the logs say
 	// host=X the join silently produces nothing, so the three agree by
 	// construction rather than by convention.
-	otelResource := export.AgentResource("pahlevan-agent", version, podNamespace, podName, nodeName)
+	otelResource := export.AgentResource("pahlevan-agent", version, f.podNamespace, f.podName, f.nodeName)
 
 	// Observability + metrics.
-	observabilityManager, err := observability.NewManagerWithResource(observabilityExports, otelResource)
+	observabilityManager, err := observability.NewManagerWithResource(f.observabilityExports, otelResource)
 	if err != nil {
 		setupLog.Error(err, "unable to setup observability")
 		os.Exit(1)
 	}
 	defer func() { _ = observabilityManager.Shutdown() }()
 
-	// os.Exit skips deferred calls, so a fatal startup error would drop every
-	// buffered span and metric - precisely the evidence needed to work out why
-	// startup failed. Fatal errors after this point go through fatalf instead.
-	fatalf := func(err error, msg string) {
-		setupLog.Error(err, msg)
-		_ = observabilityManager.Shutdown()
-		os.Exit(1)
-	}
+	fatalf := newFatalHandler(setupLog, observabilityManager.Shutdown, os.Exit)
 
 	// Register metrics with the controller-runtime registry, which is the one
 	// actually served on the metrics endpoint. A private registry would mean the
 	// metrics exist but are never scrapeable.
 	metricsManager := metrics.NewManagerWithDetail(
-		ctrlmetrics.Registry, ctrlmetrics.Registry, metrics.ParseDetailLevel(metricsDetail))
+		ctrlmetrics.Registry, ctrlmetrics.Registry, metrics.ParseDetailLevel(f.metricsDetail))
 	setupLog.Info("metrics registered", "detail", metricsManager.Detail())
 
 	// Data plane: initialize the eBPF manager. Program load/attach happens inside
@@ -284,7 +337,7 @@ func main() {
 	// anything is loaded: LoadPrograms adopts whatever a previous agent left
 	// pinned there, so the node keeps enforcing across this restart instead of
 	// going dark and coming back with empty allow-sets.
-	ebpfManager.SetPinRoot(pinRoot)
+	ebpfManager.SetPinRoot(f.pinRoot)
 
 	if err := ebpfManager.LoadPrograms(); err != nil {
 		fatalf(err, "unable to load eBPF programs")
@@ -299,8 +352,8 @@ func main() {
 	// electing a single active agent.
 	mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), ctrl.Options{
 		Scheme:                 scheme,
-		Metrics:                metricsserver.Options{BindAddress: metricsAddr},
-		HealthProbeBindAddress: probeAddr,
+		Metrics:                metricsserver.Options{BindAddress: f.metricsAddr},
+		HealthProbeBindAddress: f.probeAddr,
 		LeaderElection:         false,
 	})
 	if err != nil {
@@ -337,13 +390,13 @@ func main() {
 	// allow-set holds, and egress is learned against it so a baseline names a
 	// workload rather than an address that belongs to somebody else next week.
 	peerIndex := netidentity.New(netidentity.Options{})
-	polResolver := newPolicyResolver(mgr.GetClient(), nodeName).WithPeers(peerIndex)
+	polResolver := newPolicyResolver(mgr.GetClient(), f.nodeName).WithPeers(peerIndex)
 	adaptiveCtl := adaptive.NewController(ctrl.Log.WithName("adaptive"), ebpfManager, attrResolver, polResolver)
 	adaptiveCtl.Peers = peerIndex
-	adaptiveCtl.SeccompDir = seccompDir
-	adaptiveCtl.SeccompRoot = seccompRoot
+	adaptiveCtl.SeccompDir = f.seccompDir
+	adaptiveCtl.SeccompRoot = f.seccompRoot
 	adaptiveCtl.Client = mgr.GetClient()
-	adaptiveCtl.Node = nodeName
+	adaptiveCtl.Node = f.nodeName
 	adaptiveCtl.Metrics = metricsManager
 
 	// The gRPC event stream is a live consumer on the same pipeline as the file
@@ -351,26 +404,15 @@ func main() {
 	// see, filtered and attributed the same way.
 	var grpcServer *grpcapi.Server
 	var grpcTee []export.Enqueuer
-	if grpcAddr != "" {
-		grpcAuth := grpcapi.AuthConfig{
-			TLS: grpcapi.TLSConfig{
-				CertFile:     grpcTLSCert,
-				KeyFile:      grpcTLSKey,
-				ClientCAFile: grpcClientCA,
-			},
-			Token:         grpcToken,
-			AllowInsecure: grpcInsecure,
-		}
-		// Validated here rather than at the first connection: a half-configured
-		// setup that silently falls back to plaintext is how a stream ends up
-		// unencrypted while its operator believes otherwise.
-		if err := grpcAuth.Validate(); err != nil {
-			fatalf(err, "invalid gRPC authentication configuration")
+	if f.grpcAddr != "" {
+		grpcAuth, authErr := buildGRPCAuth(f)
+		if authErr != nil {
+			fatalf(authErr, "invalid gRPC authentication configuration")
 		}
 		grpcServer = grpcapi.New(grpcapi.Options{
 			Auth: grpcAuth,
 			Status: func() grpcapi.Status {
-				st := grpcapi.Status{Node: nodeName, Version: version}
+				st := grpcapi.Status{Node: f.nodeName, Version: version}
 				for _, p := range adaptiveCtl.Snapshot() {
 					st.ContainersTracked++
 					switch p.Phase {
@@ -393,9 +435,9 @@ func main() {
 
 	exportPipeline, err := export.New(export.Config{
 		Tee:          grpcTee,
-		FilePath:     exportFile,
-		WebhookURL:   exportWebhook,
-		OTLPEndpoint: otlpEndpoint,
+		FilePath:     f.exportFile,
+		WebhookURL:   f.exportWebhook,
+		OTLPEndpoint: f.otlpEndpoint,
 		Destination: func(ip net.IP, port uint16) (string, string, string) {
 			d, _ := netResolver.Lookup(ip, port)
 			return d.String(), string(d.Kind), d.PortName
@@ -405,20 +447,20 @@ func main() {
 		// only the hole the map leaves and never overrides a Service name, and
 		// it never blocks the event path on a lookup.
 		External:            externalNamer.Name,
-		SlackWebhookURL:     slackWebhook,
-		PagerDutyRoutingKey: pagerDutyKey,
-		PagerDutySeverity:   pagerDutySeverity,
-		NotifyTemplateURL:   notifyTemplateURL,
-		NotifyTemplate:      notifyTemplate,
-		NotifyAllEvents:     notifyAllEvents,
-		NotifyDedupeWindow:  notifyDedupe,
-		OTLPInsecure:        otlpInsecure,
+		SlackWebhookURL:     f.slackWebhook,
+		PagerDutyRoutingKey: f.pagerDutyKey,
+		PagerDutySeverity:   f.pagerDutySeverity,
+		NotifyTemplateURL:   f.notifyTemplateURL,
+		NotifyTemplate:      f.notifyTemplate,
+		NotifyAllEvents:     f.notifyAllEvents,
+		NotifyDedupeWindow:  f.notifyDedupe,
+		OTLPInsecure:        f.otlpInsecure,
 		OTLPResource:        otelResource,
 		QueueCapacity:       8192,
 		BatchSize:           256,
 		FlushInterval:       time.Second,
-		DenialsOnly:         exportDenialsOnly,
-		Source:              nodeName,
+		DenialsOnly:         f.exportDenialsOnly,
+		Source:              f.nodeName,
 		Attribution: func(id uint64) (export.KubernetesRef, bool) {
 			ref, ok := attrResolver.Lookup(id)
 			if !ok {
@@ -430,7 +472,7 @@ func main() {
 			return export.KubernetesRef{
 				Namespace: ns, Pod: pod, PodUID: ref.PodUID,
 				ContainerID: ref.ContainerID, Runtime: ref.Runtime, QoSClass: ref.QoSClass,
-				Node:         nodeName,
+				Node:         f.nodeName,
 				WorkloadKind: detail.WorkloadKind, WorkloadName: detail.WorkloadName,
 				Labels:    detail.Labels,
 				Container: name,
@@ -445,18 +487,18 @@ func main() {
 	if exportPipeline != nil {
 		defer exportPipeline.Close()
 		ebpfManager.AddEventHandler(exportPipeline.Handler)
-		setupLog.Info("event export enabled", "file", exportFile,
-			"webhook", exportWebhook != "", "otlp", otlpEndpoint,
-			"slack", slackWebhook != "", "pagerduty", pagerDutyKey != "",
-			"template", notifyTemplateURL != "",
-			"denialsOnly", exportDenialsOnly)
+		setupLog.Info("event export enabled", "file", f.exportFile,
+			"webhook", f.exportWebhook != "", "otlp", f.otlpEndpoint,
+			"slack", f.slackWebhook != "", "pagerduty", f.pagerDutyKey != "",
+			"template", f.notifyTemplateURL != "",
+			"denialsOnly", f.exportDenialsOnly)
 	}
 
 	// Register event handlers BEFORE starting readers so no events are missed.
 	ebpfManager.AddEventHandler(&agentObserver{
 		log:         ctrl.Log.WithName("observer"),
 		mgr:         ebpfManager,
-		traceShells: traceShells,
+		traceShells: f.traceShells,
 	})
 	ebpfManager.AddEventHandler(adaptiveCtl)
 
@@ -472,8 +514,8 @@ func main() {
 	// Fallback, and only a fallback. When the pinned state was adopted the maps
 	// already hold the real allow-sets and touching them here would re-add
 	// entries an operator has since revoked. See restore.go.
-	if restoreFromProfiles && !ebpfManager.AdoptedPinnedState() {
-		rep, rerr := restoreAllowSetsFromProfiles(context.Background(), mgr.GetAPIReader(), ebpfManager, nodeName)
+	if f.restoreFromProfiles && !ebpfManager.AdoptedPinnedState() {
+		rep, rerr := restoreAllowSetsFromProfiles(context.Background(), mgr.GetAPIReader(), ebpfManager, f.nodeName)
 		switch {
 		case rerr != nil:
 			// Not fatal: the containers re-learn. Saying so matters, though -
@@ -496,11 +538,11 @@ func main() {
 			// protected rather than infer it from which flags they think they
 			// set. The stream carries every denial on the node.
 			setupLog.Info("gRPC event stream listening",
-				"address", grpcAddr, "security", grpcServer.AuthDescription())
-			if err := grpcServer.Serve(dataCtx, grpcAddr); err != nil {
+				"address", f.grpcAddr, "security", grpcServer.AuthDescription())
+			if err := grpcServer.Serve(dataCtx, f.grpcAddr); err != nil {
 				// A failed event stream must not take the data plane down with
 				// it: enforcement keeps working, subscribers do not.
-				setupLog.Error(err, "gRPC event stream stopped", "address", grpcAddr)
+				setupLog.Error(err, "gRPC event stream stopped", "address", f.grpcAddr)
 			}
 		}()
 	}
@@ -550,11 +592,11 @@ func main() {
 	// deterministic given the learned set and the policy's syscall lists, both
 	// of which the API server already replicates, so every agent can rebuild
 	// every profile locally.
-	if seccompDir != "" {
+	if f.seccompDir != "" {
 		syncer := &profilesync.Syncer{
 			Client: mgr.GetClient(),
 			Log:    ctrl.Log.WithName("profilesync"),
-			Dir:    seccompDir,
+			Dir:    f.seccompDir,
 		}
 		if err := mgr.Add(manager.RunnableFunc(func(ctx context.Context) error {
 			ticker := time.NewTicker(profileSyncInterval)
@@ -568,7 +610,7 @@ func main() {
 				if res.Written > 0 || res.Removed > 0 || res.Errors > 0 {
 					setupLog.Info("synced seccomp profiles",
 						"written", res.Written, "removed", res.Removed,
-						"skipped", res.Skipped, "errors", res.Errors, "dir", seccompDir)
+						"skipped", res.Skipped, "errors", res.Errors, "dir", f.seccompDir)
 				}
 			}
 			sync()
@@ -591,8 +633,8 @@ func main() {
 		EBPFManager:          ebpfManager,
 		MetricsManager:       metricsManager,
 		ObservabilityManager: observabilityManager,
-		LearningWindow:       learningWindowDur,
-		EnforcementDelay:     enforcementDelay,
+		LearningWindow:       f.learningWindowDur,
+		EnforcementDelay:     f.enforcementDelay,
 	}).SetupWithManager(mgr); err != nil {
 		fatalf(err, "unable to create controller PahlevanPolicy")
 	}
@@ -634,7 +676,7 @@ func main() {
 		fatalf(err, "unable to set up ready check")
 	}
 
-	setupLog.Info("starting pahlevan-agent", "node", nodeName)
+	setupLog.Info("starting pahlevan-agent", "node", f.nodeName)
 	if err := mgr.Start(ctrl.SetupSignalHandler()); err != nil {
 		fatalf(err, "problem running agent")
 	}

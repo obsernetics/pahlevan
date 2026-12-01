@@ -4,7 +4,7 @@
 # Variables
 BINARY_NAME=pahlevan-operator
 CONTAINER_NAME=pahlevan/operator
-VERSION?=v3.8.3
+VERSION?=v3.9.0
 BUILD_DIR=bin
 BPF_DIR=bpf
 PKG_DIR=pkg/ebpf
@@ -171,10 +171,6 @@ test-coverage: ## Run tests with coverage report
 	@echo "Running test coverage analysis..."
 	@./scripts/test-coverage.sh
 
-.PHONY: test-integration
-test-integration: ## Run integration tests
-	go test -v -tags=integration ./test/integration/...
-
 .PHONY: test-e2e
 test-e2e: ## Run end-to-end tests
 	go test -v -timeout=30m -tags=e2e ./test/e2e/...
@@ -184,7 +180,7 @@ test-benchmark: ## Run benchmark tests
 	go test -bench=. -benchmem ./...
 
 .PHONY: test-all
-test-all: test-unit test-integration test-e2e ## Run all tests
+test-all: test-unit test-e2e ## Run all tests
 
 .PHONY: coverage-html
 coverage-html: test-unit ## Generate HTML coverage report

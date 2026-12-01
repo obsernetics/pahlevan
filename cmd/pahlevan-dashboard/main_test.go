@@ -1,10 +1,17 @@
 package main
 
 import (
+	"flag"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"k8s.io/client-go/rest"
+
+	"github.com/obsernetics/pahlevan/pkg/dashboard"
 )
 
 func TestStringListAcceptsBothSpellings(t *testing.T) {
@@ -33,6 +40,148 @@ func TestStringListAcceptsBothSpellings(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestParseDashboardFlags_Defaults(t *testing.T) {
+	fs := flag.NewFlagSet("test", flag.ContinueOnError)
+
+	f, err := parseDashboardFlags(fs, nil)
+
+	require.NoError(t, err)
+	assert.Equal(t, dashboard.DefaultAddr, f.addr)
+	assert.False(t, f.allowInsecure)
+	assert.False(t, f.showVersion)
+	assert.Empty(t, f.agents)
+}
+
+func TestParseDashboardFlags_Overrides(t *testing.T) {
+	fs := flag.NewFlagSet("test", flag.ContinueOnError)
+
+	f, err := parseDashboardFlags(fs, []string{
+		"-addr", ":9999",
+		"-insecure",
+		"-agent", "a:9090,b:9090",
+		"-audience", "api",
+		"-version",
+	})
+
+	require.NoError(t, err)
+	assert.Equal(t, ":9999", f.addr)
+	assert.True(t, f.allowInsecure)
+	assert.Equal(t, stringList{"a:9090", "b:9090"}, f.agents)
+	assert.Equal(t, stringList{"api"}, f.audiences)
+	assert.True(t, f.showVersion)
+}
+
+func TestParseDashboardFlags_InvalidFlagReturnsError(t *testing.T) {
+	fs := flag.NewFlagSet("test", flag.ContinueOnError)
+
+	_, err := parseDashboardFlags(fs, []string{"-not-a-real-flag"})
+
+	assert.Error(t, err)
+}
+
+func TestRun_VersionShortCircuitsBeforeTouchingKubernetes(t *testing.T) {
+	// -version must return before run ever calls ctrl.GetConfig, so this
+	// must succeed even with no kubeconfig or in-cluster config present.
+	err := run([]string{"-version"})
+
+	assert.NoError(t, err)
+}
+
+func TestRun_InvalidFlagReturnsError(t *testing.T) {
+	err := run([]string{"-not-a-real-flag"})
+
+	assert.Error(t, err)
+}
+
+func TestRun_MissingKubernetesConfigReturnsError(t *testing.T) {
+	// This process runs with no KUBECONFIG and no in-cluster service
+	// account, so loading the Kubernetes config must fail deterministically.
+	t.Setenv("KUBECONFIG", filepath.Join(t.TempDir(), "does-not-exist"))
+	t.Setenv("KUBERNETES_SERVICE_HOST", "")
+	t.Setenv("HOME", t.TempDir())
+
+	err := run(nil)
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "loading the Kubernetes configuration")
+}
+
+// fakeRESTConfig is a well-formed rest.Config that builds without error:
+// client.New and kubernetes.NewForConfig only validate shape at
+// construction time, they never dial the host.
+func fakeRESTConfig() *rest.Config {
+	return &rest.Config{Host: "https://127.0.0.1:6443"}
+}
+
+func TestBuildServer_MinimalConfig(t *testing.T) {
+	f := &dashboardFlags{addr: ":0", allowInsecure: true}
+
+	server, sources, store, err := buildServer(fakeRESTConfig(), f)
+
+	require.NoError(t, err)
+	assert.NotNil(t, server)
+	assert.Empty(t, sources)
+	assert.Nil(t, store)
+}
+
+func TestBuildServer_WithAgentsCreatesStore(t *testing.T) {
+	f := &dashboardFlags{
+		addr:          ":0",
+		allowInsecure: true,
+		agents:        stringList{"agent:9090"},
+		agentInsecure: true,
+	}
+
+	server, sources, store, err := buildServer(fakeRESTConfig(), f)
+
+	require.NoError(t, err)
+	assert.NotNil(t, server)
+	assert.Len(t, sources, 1)
+	assert.NotNil(t, store)
+}
+
+func TestBuildServer_InvalidAgentTokenFilePropagatesError(t *testing.T) {
+	f := &dashboardFlags{
+		addr:           ":0",
+		allowInsecure:  true,
+		agents:         stringList{"agent:9090"},
+		agentTokenFile: "/nonexistent/token",
+	}
+
+	_, _, _, err := buildServer(fakeRESTConfig(), f)
+
+	assert.Error(t, err)
+}
+
+func TestBuildServer_PlaintextWithoutInsecureFlagIsRejected(t *testing.T) {
+	f := &dashboardFlags{addr: ":0"}
+
+	_, _, _, err := buildServer(fakeRESTConfig(), f)
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "plaintext")
+}
+
+// buildServer does not read the TLS cert/key off disk: dashboard.New only
+// validates that both or neither are set, and defers actually loading them
+// to ListenAndServe. So a nonexistent path is accepted at this stage.
+func TestBuildServer_TLSPathsAreNotReadAtConstruction(t *testing.T) {
+	f := &dashboardFlags{addr: ":0", tlsCert: "/nonexistent/cert.pem", tlsKey: "/nonexistent/key.pem"}
+
+	server, _, _, err := buildServer(fakeRESTConfig(), f)
+
+	require.NoError(t, err)
+	assert.Equal(t, "TLS", server.Describe())
+}
+
+func TestBuildServer_OnlyCertWithoutKeyIsRejected(t *testing.T) {
+	f := &dashboardFlags{addr: ":0", tlsCert: "/nonexistent/cert.pem"}
+
+	_, _, _, err := buildServer(fakeRESTConfig(), f)
+
+	assert.Error(t, err)
 }
 
 func TestBuildSources(t *testing.T) {

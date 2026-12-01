@@ -22,6 +22,7 @@ import (
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	"k8s.io/client-go/kubernetes"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	"k8s.io/client-go/rest"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
@@ -62,92 +63,83 @@ func (s *stringList) Set(value string) error {
 }
 
 func main() {
-	if err := run(); err != nil {
+	if err := run(os.Args[1:]); err != nil {
 		fmt.Fprintf(os.Stderr, "pahlevan-dashboard: %v\n", err)
 		os.Exit(1)
 	}
 }
 
-func run() error {
-	var (
-		addr           string
-		tlsCert        string
-		tlsKey         string
-		clientCA       string
-		allowInsecure  bool
-		audiences      stringList
-		agents         stringList
-		agentCA        string
-		agentServer    string
-		agentTokenFile string
-		agentInsecure  bool
-		showVersion    bool
-	)
+// dashboardFlags holds every command-line flag pahlevan-dashboard accepts.
+// Parsing is split out from run so the defaults and flag names are
+// unit-testable without touching the process-wide flag.CommandLine.
+type dashboardFlags struct {
+	addr           string
+	tlsCert        string
+	tlsKey         string
+	clientCA       string
+	allowInsecure  bool
+	audiences      stringList
+	agents         stringList
+	agentCA        string
+	agentServer    string
+	agentTokenFile string
+	agentInsecure  bool
+	showVersion    bool
+	zapOpts        zap.Options
+}
 
-	flag.StringVar(&addr, "addr", dashboard.DefaultAddr, "Address to serve the dashboard on.")
-	flag.StringVar(&tlsCert, "tls-cert", "", "PEM certificate for the dashboard listener.")
-	flag.StringVar(&tlsKey, "tls-key", "", "PEM private key for the dashboard listener.")
-	flag.StringVar(&clientCA, "tls-client-ca", "",
+// parseDashboardFlags parses args against a fresh FlagSet and returns the
+// resulting configuration.
+func parseDashboardFlags(fs *flag.FlagSet, args []string) (*dashboardFlags, error) {
+	f := &dashboardFlags{zapOpts: zap.Options{Development: false}}
+
+	fs.StringVar(&f.addr, "addr", dashboard.DefaultAddr, "Address to serve the dashboard on.")
+	fs.StringVar(&f.tlsCert, "tls-cert", "", "PEM certificate for the dashboard listener.")
+	fs.StringVar(&f.tlsKey, "tls-key", "", "PEM private key for the dashboard listener.")
+	fs.StringVar(&f.clientCA, "tls-client-ca", "",
 		"PEM CA bundle; when set, a client must also present a certificate signed by it.")
-	flag.BoolVar(&allowInsecure, "insecure", false,
+	fs.BoolVar(&f.allowInsecure, "insecure", false,
 		"Serve plaintext. Every request carries a Kubernetes bearer token, so only set this "+
 			"when the listener is genuinely unreachable, such as behind a sidecar that terminates TLS.")
-	flag.Var(&audiences, "audience",
+	fs.Var(&f.audiences, "audience",
 		"Audience a presented token must be valid for. Repeatable. Empty accepts the API server's default audience.")
-	flag.Var(&agents, "agent",
+	fs.Var(&f.agents, "agent",
 		"host:port of an agent's gRPC event stream to subscribe to, for live denials and process trees. Repeatable.")
-	flag.StringVar(&agentCA, "agent-ca", "", "PEM CA bundle verifying the agents' certificates.")
-	flag.StringVar(&agentServer, "agent-server-name", "",
+	fs.StringVar(&f.agentCA, "agent-ca", "", "PEM CA bundle verifying the agents' certificates.")
+	fs.StringVar(&f.agentServer, "agent-server-name", "",
 		"Name to verify in the agents' certificates, when dialing an address that is not that name.")
-	flag.StringVar(&agentTokenFile, "agent-token-file", "",
+	fs.StringVar(&f.agentTokenFile, "agent-token-file", "",
 		"File holding the bearer token the agents require. Refused without TLS to the agent.")
-	flag.BoolVar(&agentInsecure, "agent-insecure", false, "Dial the agents in plaintext.")
-	flag.BoolVar(&showVersion, "version", false, "Print the version and exit.")
+	fs.BoolVar(&f.agentInsecure, "agent-insecure", false, "Dial the agents in plaintext.")
+	fs.BoolVar(&f.showVersion, "version", false, "Print the version and exit.")
+	f.zapOpts.BindFlags(fs)
 
-	opts := zap.Options{Development: false}
-	opts.BindFlags(flag.CommandLine)
-	flag.Parse()
+	if err := fs.Parse(args); err != nil {
+		return nil, err
+	}
+	return f, nil
+}
 
-	if showVersion {
+func run(args []string) error {
+	f, err := parseDashboardFlags(flag.NewFlagSet("pahlevan-dashboard", flag.ContinueOnError), args)
+	if err != nil {
+		return err
+	}
+
+	if f.showVersion {
 		fmt.Printf("pahlevan-dashboard %s\n", version)
 		return nil
 	}
 
-	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&opts)))
+	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&f.zapOpts)))
 
 	restConfig, err := ctrl.GetConfig()
 	if err != nil {
 		return fmt.Errorf("loading the Kubernetes configuration: %w; the dashboard needs either an "+
 			"in-cluster service account or a KUBECONFIG", err)
 	}
-	reader, err := client.New(restConfig, client.Options{Scheme: scheme})
-	if err != nil {
-		return fmt.Errorf("building the Kubernetes client: %w", err)
-	}
-	kube, err := kubernetes.NewForConfig(restConfig)
-	if err != nil {
-		return fmt.Errorf("building the Kubernetes clientset: %w", err)
-	}
 
-	var store *dashboard.Store
-	sources, err := buildSources(agents, agentCA, agentServer, agentTokenFile, agentInsecure)
-	if err != nil {
-		return err
-	}
-	if len(sources) > 0 {
-		store = dashboard.NewStore(dashboard.StoreOptions{})
-	}
-
-	server, err := dashboard.New(dashboard.Options{
-		Addr:          addr,
-		TLS:           dashboard.TLSConfig{CertFile: tlsCert, KeyFile: tlsKey, ClientCAFile: clientCA},
-		AllowInsecure: allowInsecure,
-		Reader:        reader,
-		Kube:          kube,
-		Audiences:     audiences,
-		Store:         store,
-		Log:           ctrl.Log.WithName("dashboard"),
-	})
+	server, sources, store, err := buildServer(restConfig, f)
 	if err != nil {
 		return err
 	}
@@ -164,10 +156,50 @@ func run() error {
 	}
 
 	setupLog.Info("starting the Pahlevan dashboard",
-		"version", version, "addr", addr, "transport", server.Describe(),
+		"version", version, "addr", f.addr, "transport", server.Describe(),
 		"agents", len(sources), "mode", "read-only")
 
 	return server.ListenAndServe(ctx)
+}
+
+// buildServer wires the dashboard's Kubernetes clients, agent sources and
+// HTTP server from restConfig and parsed flags. Extracted from run so
+// construction - which needs only a well-formed rest.Config, not a
+// reachable cluster - is testable independent of the signal-handling serve
+// loop.
+func buildServer(restConfig *rest.Config, f *dashboardFlags) (*dashboard.Server, []dashboard.AgentSource, *dashboard.Store, error) {
+	reader, err := client.New(restConfig, client.Options{Scheme: scheme})
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("building the Kubernetes client: %w", err)
+	}
+	kube, err := kubernetes.NewForConfig(restConfig)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("building the Kubernetes clientset: %w", err)
+	}
+
+	var store *dashboard.Store
+	sources, err := buildSources(f.agents, f.agentCA, f.agentServer, f.agentTokenFile, f.agentInsecure)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	if len(sources) > 0 {
+		store = dashboard.NewStore(dashboard.StoreOptions{})
+	}
+
+	server, err := dashboard.New(dashboard.Options{
+		Addr:          f.addr,
+		TLS:           dashboard.TLSConfig{CertFile: f.tlsCert, KeyFile: f.tlsKey, ClientCAFile: f.clientCA},
+		AllowInsecure: f.allowInsecure,
+		Reader:        reader,
+		Kube:          kube,
+		Audiences:     f.audiences,
+		Store:         store,
+		Log:           ctrl.Log.WithName("dashboard"),
+	})
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return server, sources, store, nil
 }
 
 // buildSources turns the agent flags into subscribers, failing at startup

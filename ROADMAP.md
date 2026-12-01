@@ -257,12 +257,19 @@ polish item.
   above forbids loading. Still missing: the shipped manifests do not pass
   `--agent`, so there is no live event store yet and the views say so rather
   than drawing zeroes. See [Version 4](#version-4).
-- **Planned: Kubernetes audit-log ingestion.** Pahlevan sees what happens on a
-  node and nothing of what happens at the API server, so a `kubectl exec`, a
-  role binding granted, or a secret read through the API is invisible to it.
-  Ingesting the Kubernetes audit stream and correlating it with the node events
-  a policy already produces would close the gap between "somebody did this to
-  the cluster" and "this happened inside the container".
+- **In progress: Kubernetes audit-log ingestion.** Pahlevan sees what happens
+  on a node and nothing of what happens at the API server, so a `kubectl exec`,
+  a role binding granted, or a secret read through the API is invisible to it.
+  `pkg/auditlog` is in the tree: it parses the audit webhook payload the API
+  server can be configured to POST, normalizes each record, and filters to
+  what the examples above actually call out - a pod exec or attach, a secret
+  read, a role or role binding change - rather than the constant stream of
+  get, list and watch calls every controller makes. Still missing: nothing in
+  this tree runs it as a webhook backend yet, so no binary, Service or RBAC
+  exists to receive real traffic, and there is no correlation with the node
+  events a policy already produces - this closes the parsing half of the gap,
+  not the half between "somebody did this to the cluster" and "this happened
+  inside the container".
 - **In progress: DNS and L7 parsing.** `pkg/netname` names the destinations the
   cluster map cannot. Address ranges are classified and labelled - private,
   CGNAT, link-local, the cluster CIDR, and the cloud metadata endpoints, which
@@ -403,9 +410,6 @@ Worth doing, not next.
 - **Planned: cluster-scoped policy**, since `PahlevanPolicy` is namespaced only.
 - **Planned: file operation coverage beyond open**, such as rename, unlink, and
   chmod.
-- **Planned: a real OpenTelemetry path**, or removal of the current wiring. A
-  `TracerProvider` with zero span processors and no span ever started is worse
-  than nothing, because it implies a capability that is absent.
 - **Planned: exercised security process.** A tabletop run of
   [SECURITY.md](SECURITY.md) end to end, so the first real report is not the
   first time the process is used.

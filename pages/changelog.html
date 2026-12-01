@@ -176,6 +176,33 @@ docker inspect --format '{{index .RepoDigests 0}}' \
                 <!--pahlevan:sitegen releases-->
                 <article class="release">
                     <div class="release-head">
+                        <h3 class="release-version">3.9.0</h3>
+                        <span class="release-date">2026-12-01</span>
+                        <span class="release-pill">In progress</span>
+                    </div>
+                    <div class="change-group">
+                        <h4 class="added">Added</h4>
+                        <ul>
+                            <li><code>pkg/auditlog</code>: parses the Kubernetes API server's audit webhook payload into normalized events and filters to what the examples in ROADMAP.md actually call out - a pod exec or attach, a secret read, a role or role binding change - rather than the constant stream of get, list and watch calls every controller and <code>kubectl</code> command makes. The first step toward &quot;Kubernetes audit-log ingestion&quot;: a parser and a filter, not yet a correlation engine, and nothing in this tree runs it as a webhook backend yet.</li>
+                        </ul>
+                    </div>
+                    <div class="change-group">
+                        <h4 class="changed">Changed</h4>
+                        <ul>
+                            <li><code>cmd/pahlevan-operator</code>, <code>cmd/pahlevan-agent</code> and <code>cmd/pahlevan-dashboard</code>: extracted flag parsing, fatal-error handling, and (agent) the uninstall path and gRPC auth construction, and (dashboard) Kubernetes client and server construction, into named functions each with their own tests. No flag, default or externally visible behavior changed. Coverage for these three packages rose from 30.0% / 52.7% / 32.4% to 74.6% / 63.0% / 79.3%, by making previously-inline startup wiring testable rather than by testing around it.</li>
+                            <li><code>ROADMAP.md</code>: moved &quot;Kubernetes audit-log ingestion&quot; from Planned to In progress to match <code>pkg/auditlog</code> above, and removed a stale &quot;Later&quot; entry asking for &quot;a real OpenTelemetry path&quot; - the <code>TracerProvider</code> it described (zero span processors, no span ever started) was already replaced; the &quot;Done&quot; section above it has said so since the tracing work shipped, and the stale entry contradicted it.</li>
+                        </ul>
+                    </div>
+                    <div class="change-group">
+                        <h4 class="removed">Removed</h4>
+                        <ul>
+                            <li><code>pkg/discovery</code> and <code>test/integration</code>: an unwired <code>ContainerTracker</code> subsystem and the Ginkgo integration suite that was its only caller. The suite's bootstrap (<code>suite_test.go.disabled</code>) was already disabled pending envtest binaries this tree does not provide, so <code>make test-integration</code> silently ran zero tests, and nothing besides that non-running suite ever imported <code>pkg/discovery</code>. Dropped <code>github.com/onsi/ginkgo/v2</code> and <code>github.com/onsi/gomega</code> as direct dependencies, since the suite was their only user, and removed the <code>make test-integration</code> target.</li>
+                        </ul>
+                    </div>
+                </article>
+
+                <article class="release">
+                    <div class="release-head">
                         <h3 class="release-version">3.8.3</h3>
                         <span class="release-date">2026-11-30</span>
                         <span class="release-pill">Current</span>
