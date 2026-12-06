@@ -474,7 +474,7 @@ jobs:
       # thread.
       - name: Install cosign
         if: github.ref_type == 'tag'
-        uses: sigstore/cosign-installer@v4.1.3
+        uses: sigstore/cosign-installer@v4.1.4
         with:
           cosign-release: v3.0.6
 
@@ -503,7 +503,7 @@ jobs:
       # assume otherwise.
       - name: Generate the image SBOM
         if: github.ref_type == 'tag'
-        uses: anchore/sbom-action@v0.24.3
+        uses: anchore/sbom-action@v0.24.4
         with:
           image: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ steps.build.outputs.digest }}
           format: spdx-json
@@ -624,7 +624,7 @@ jobs:
           name: sbom
 
       - name: Install cosign
-        uses: sigstore/cosign-installer@v4.1.3
+        uses: sigstore/cosign-installer@v4.1.4
         with:
           # Kept identical to push-image: one cosign version across the
           # release means one documented verification command.
