@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.8.4] - 2026-12-07
+
+### Added
+
+- Direct tests for `PahlevanPolicyReconciler.discoverTargetWorkloads` and
+  `getWorkloadContainers`, and for the error branches of
+  `AttackSurfaceAnalyzerReconciler.analyzeWorkloads` and
+  `exportAnalysisResults`. Both of the first two were previously exercised
+  only indirectly through other reconciler tests, so a Deployment was the
+  only workload kind actually proven to resolve containers or match a
+  policy's selector; `StatefulSet`, `DaemonSet` and `ReplicaSet` were list
+  branches with no assertion behind them. `internal/controller` coverage
+  goes from 82.6% to 86.4%.
+
+### Changed
+
+- Bumped `github.com/onsi/ginkgo/v2` from v2.34.0 to v2.35.0 (patch release,
+  test-only dependency).
+- Bumped `sigstore/cosign-installer` to v4.1.4 and `anchore/sbom-action` to
+  v0.24.4 in CI (Dependabot).
+
 ## [3.8.3] - 2026-11-30
 
 ### Added
