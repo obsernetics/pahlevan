@@ -7,6 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.8.5] - 2026-12-14
+
+### Added
+
+- `TestWatchIdentities_*` in `cmd/pahlevan-agent`: direct tests for
+  `watchIdentities`, which wires the net-identity index onto the Pod,
+  Service, Node and Namespace informers the agent's manager already runs.
+  It had no test of its own; a silently dropped kind or a swallowed error
+  there would only show up later as addresses the identity index never
+  learns. Covers the success path, a scheme that only knows some of the
+  four kinds, every informer failing, and the default-scheme fallback.
+  `cmd/pahlevan-agent` coverage goes from 52.7% to 55.0%; the remaining
+  gap is `main()` itself, which starts a real controller-runtime manager
+  and the eBPF data plane and is not unit-testable, same as every other
+  `cmd/*` entrypoint in this tree.
+
+### Changed
+
+- Bumped the `go.opentelemetry.io` package family (`otel`, `otel/log`,
+  `otel/metric`, `otel/sdk`, `otel/sdk/log`, `otel/sdk/metric`,
+  `otel/trace`, the OTLP and stdout exporters) to their latest 1.48.0 /
+  0.70.0 / 0.24.0 releases, keeping the whole module family in lockstep
+  (supersedes #248, #249, #250, #251, #252).
+- Bumped `k8s.io/api`, `k8s.io/apimachinery`, `k8s.io/cli-runtime` and
+  `k8s.io/client-go` to v0.37.4 (verified against `controller-runtime`
+  v0.25.3's own `k8s.io/api` requirement, which stays satisfied), and
+  `golang.org/x/net`, `golang.org/x/mod`, `golang.org/x/term` and
+  `google.golang.org/grpc` to their latest patch releases.
+
 ## [3.8.4] - 2026-12-07
 
 ### Added
