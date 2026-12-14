@@ -181,6 +181,12 @@ docker inspect --format '{{index .RepoDigests 0}}' \
                         <span class="release-pill">In progress</span>
                     </div>
                     <div class="change-group">
+                        <h4 class="fixed">Fixed</h4>
+                        <ul>
+                            <li>Bumped the pinned Go toolchain from 1.26.11 to 1.26.12, which fixes five <code>net/http</code>, <code>net/http/httputil</code> and <code>mime/multipart</code> standard-library advisories (GO-2026-7037, GO-2026-7039, GO-2026-7049, GO-2026-7051, GO-2026-7052) that <code>govulncheck</code> traced into reachable code in <code>pkg/export</code>, <code>pkg/dashboard</code> and <code>hack/demo/scenario</code>. All five are excessive-CPU or excessive-allocation issues, not memory safety. CI's <code>GO_VERSION</code> is bumped alongside <code>go.mod</code> in every workflow that sets it.</li>
+                        </ul>
+                    </div>
+                    <div class="change-group">
                         <h4 class="added">Added</h4>
                         <ul>
                             <li><code>TestWatchIdentities_*</code> in <code>cmd/pahlevan-agent</code>: direct tests for <code>watchIdentities</code>, which wires the net-identity index onto the Pod, Service, Node and Namespace informers the agent's manager already runs. It had no test of its own; a silently dropped kind or a swallowed error there would only show up later as addresses the identity index never learns. Covers the success path, a scheme that only knows some of the four kinds, every informer failing, and the default-scheme fallback. <code>cmd/pahlevan-agent</code> coverage goes from 52.7% to 55.0%; the remaining gap is <code>main()</code> itself, which starts a real controller-runtime manager and the eBPF data plane and is not unit-testable, same as every other <code>cmd/*</code> entrypoint in this tree.</li>

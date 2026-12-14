@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [3.8.5] - 2026-12-14
 
+### Fixed
+
+- Bumped the pinned Go toolchain from 1.26.11 to 1.26.12, which fixes five
+  `net/http`, `net/http/httputil` and `mime/multipart` standard-library
+  advisories (GO-2026-7037, GO-2026-7039, GO-2026-7049, GO-2026-7051,
+  GO-2026-7052) that `govulncheck` traced into reachable code in
+  `pkg/export`, `pkg/dashboard` and `hack/demo/scenario`. All five are
+  excessive-CPU or excessive-allocation issues, not memory safety. CI's
+  `GO_VERSION` is bumped alongside `go.mod` in every workflow that sets it.
+
 ### Added
 
 - `TestWatchIdentities_*` in `cmd/pahlevan-agent`: direct tests for
