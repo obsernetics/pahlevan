@@ -2,8 +2,8 @@ apiVersion: v2
 name: pahlevan-operator
 description: A Helm chart for Pahlevan eBPF-based Kubernetes Security Operator
 type: application
-version: 3.8.5
-appVersion: "v3.8.5"
+version: 3.8.6
+appVersion: "v3.8.6"
 
 keywords:
   - security

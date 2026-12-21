@@ -195,6 +195,12 @@ type Manager struct {
 	eventHandlers []EventHandler
 	running       bool
 	stopCh        chan struct{}
+	// wg tracks the event-processing goroutines Start spawns, so Stop can
+	// wait for all of them to actually exit before returning. A later Start
+	// replaces stopCh with a fresh channel; without this wait, a goroutine
+	// from the previous run that has not yet observed the old close could
+	// still be holding the old field read racily against that replacement.
+	wg sync.WaitGroup
 	// counters holds the per-kind data-plane counters, resolved once at
 	// construction so the ring-buffer hot path never does a label lookup.
 	counters           map[string]dataPlaneCounters
@@ -1068,6 +1074,12 @@ func (m *Manager) Start(ctx context.Context) error {
 		return fmt.Errorf("manager is already running")
 	}
 	m.running = true
+	// A fresh channel every Start: stopCh is read directly (not captured
+	// once) by the event loops below, so reusing an already-closed one from
+	// a prior Stop would make every loop this call spawns exit on its very
+	// first check, leaving Start reporting success while nothing is
+	// actually processed.
+	m.stopCh = make(chan struct{})
 	m.mu.Unlock()
 
 	// Attach programs
@@ -1080,24 +1092,33 @@ func (m *Manager) Start(ctx context.Context) error {
 		return fmt.Errorf("failed to attach programs: %w", err)
 	}
 
-	// Start event processing goroutines
-	go m.processSyscallEvents(ctx)
-	go m.processNetworkEvents(ctx)
-	go m.processFileEvents(ctx)
-	go m.processExecEvents(ctx)
-	go m.processCapabilityEvents(ctx)
-	go m.processCredEvents(ctx)
-	go m.processShellEvents(ctx)
-	go m.processKernelProbeEvents(ctx)
+	// Start event processing goroutines, tracked by m.wg so Stop can wait
+	// for all of them to exit before a later Start replaces m.stopCh.
+	for _, process := range []func(context.Context){
+		m.processSyscallEvents,
+		m.processNetworkEvents,
+		m.processFileEvents,
+		m.processExecEvents,
+		m.processCapabilityEvents,
+		m.processCredEvents,
+		m.processShellEvents,
+		m.processKernelProbeEvents,
+	} {
+		m.wg.Add(1)
+		go func(process func(context.Context)) {
+			defer m.wg.Done()
+			process(ctx)
+		}(process)
+	}
 
 	return nil
 }
 
 func (m *Manager) Stop() {
 	m.mu.Lock()
-	defer m.mu.Unlock()
 
 	if !m.running {
+		m.mu.Unlock()
 		return
 	}
 
@@ -1153,6 +1174,16 @@ func (m *Manager) Stop() {
 			c.Close()
 		}
 	}
+
+	m.mu.Unlock()
+
+	// Wait for every goroutine Start spawned to actually exit before
+	// returning, so a caller that immediately calls Start again never races
+	// a straggler still reading the fields Start is about to replace.
+	// Unlocked: notifyHandlers (called from inside those loops) takes
+	// m.mu.RLock, which would deadlock against this Wait if it ran while
+	// Stop still held the write lock.
+	m.wg.Wait()
 }
 
 func (m *Manager) Close() {

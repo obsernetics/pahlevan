@@ -7,6 +7,49 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.8.6] - 2026-12-21
+
+### Fixed
+
+- `Manager.Start`/`Manager.Stop` in `pkg/ebpf` silently stopped processing
+  events on a restart. `stopCh` was created once, in `NewManager`, and never
+  replaced; `Stop` closed it, and a later `Start` on the same `Manager`
+  handed that already-closed channel to the event loops it spawned, so every
+  one of them saw a stop signal on its very first check and returned
+  immediately. `Start` still reported success, but nothing it started ever
+  read an event. Nothing currently in the tree restarts a `Manager` this
+  way, but the lifecycle the exported methods advertise is Start/Stop/Start,
+  and a caller that used it got silent data-plane loss with no error to
+  explain it. `Start` now makes a fresh `stopCh` on every call, including
+  one that goes on to fail at `AttachPrograms`, so no path can hand a later
+  successful `Start` a channel some earlier `Stop` already closed. `Stop`
+  also now waits for every goroutine `Start` spawned to actually exit before
+  returning, closing the window where a fast-following `Start` could
+  replace `stopCh` while a straggler from the previous run still read it.
+  Covered by `TestManager_StartAlwaysGivesAFreshStopChannel` and
+  `TestManager_StopWaitsForEventLoopsBeforeReturning` in
+  `pkg/ebpf/manager_test.go`.
+- The published site drifted from its source after the 3.8.5 release:
+  `pages/changelog.html` was eleven lines short of what `CHANGELOG.md` and
+  `hack/sitegen` would produce, because the generator was not re-run before
+  that merge. `go test ./hack/sitegen/...` catches this on every pull
+  request; it had not caught this one because the workflow that runs it
+  triggers on `pull_request`, not on a push straight to `main`. Regenerated
+  with `go run ./hack/sitegen -write`.
+
+### Changed
+
+- Bumped `cel.dev/cel-go` (0.33.4 to 0.33.5), `github.com/yuin/goldmark`
+  (1.8.7 to 1.8.8), `github.com/onsi/ginkgo/v2` (2.35.0 to 2.39.1) and
+  `github.com/onsi/gomega` (1.44.0 to 1.47.1). The latter two supersede
+  dependabot's own, narrower-targeted PRs (#255, #254), closed as such.
+  `k8s.io/api`, `k8s.io/apimachinery`, `k8s.io/client-go` and
+  `k8s.io/cli-runtime` stay on 0.37.4: `sigs.k8s.io/controller-runtime`
+  v0.25.3, the newest release, still declares `k8s.io/api` v0.37.0, so
+  bumping the four Kubernetes modules alone without a matching
+  controller-runtime release would pin this tree to two incompatible
+  generations of the same API types.
+
 ## [3.8.5] - 2026-12-14
 
 ### Fixed

@@ -250,3 +250,92 @@ func TestPolicyStructures(t *testing.T) {
 	assert.False(t, containerPolicy.AllowedSyscalls[3])
 	assert.True(t, containerPolicy.SelfHealing)
 }
+
+// TestManager_StopWaitsForEventLoopsBeforeReturning guards the invariant
+// Stop() now provides: it does not return until every goroutine Start spawned
+// has actually observed stopCh closing and exited. Before this, Stop closed
+// the channel and returned immediately, with no guarantee a loop had reacted
+// yet - harmless on process exit, but a race the moment anything, including a
+// later Start, touched manager state Stop was still tearing down or fields
+// those loops still read.
+func TestManager_StopWaitsForEventLoopsBeforeReturning(t *testing.T) {
+	m := &Manager{
+		stopCh:  make(chan struct{}),
+		running: true,
+	}
+
+	started := make(chan struct{})
+	exited := make(chan struct{})
+	m.wg.Add(1)
+	go func() {
+		defer m.wg.Done()
+		defer close(exited)
+		close(started)
+		<-m.stopCh
+		// Simulate a loop that takes a moment to wind down after noticing
+		// the stop signal, so a Stop that did not actually wait would very
+		// likely win the race and return first.
+		time.Sleep(20 * time.Millisecond)
+	}()
+	<-started
+
+	m.Stop()
+
+	select {
+	case <-exited:
+		// Good: the goroutine had already finished by the time Stop returned.
+	default:
+		t.Fatal("Stop returned before the event-loop goroutine it spawned via Start had exited")
+	}
+}
+
+// TestManager_StartAlwaysGivesAFreshStopChannel guards against the restart
+// bug this Start/Stop pair used to have: stopCh was created once, in
+// NewManager, and never recreated. A Stop() closed it; a later Start() on the
+// same Manager reused that already-closed channel for the event loops it
+// spawned, so every one of them saw stopCh as already signalled on its very
+// first check and returned immediately. Start reported success, but nothing
+// it started ever processed anything - silently, since nothing about the
+// returned error said so.
+//
+// Start() now makes a fresh stopCh on every call, including one that goes on
+// to fail at AttachPrograms, so no code path can hand a later successful
+// Start a channel some earlier Stop already closed.
+func TestManager_StartAlwaysGivesAFreshStopChannel(t *testing.T) {
+	m := &Manager{
+		stopCh: make(chan struct{}),
+	}
+	close(m.stopCh) // as if an earlier Stop() already ran
+	m.running = false
+	oldCh := m.stopCh
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	// No syscall collection is loaded, so AttachPrograms fails and Start
+	// returns an error - but it must still have replaced stopCh first.
+	err := m.Start(ctx)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "failed to attach programs")
+
+	m.mu.RLock()
+	newCh := m.stopCh
+	m.mu.RUnlock()
+
+	assert.NotEqual(t, oldCh, newCh, "Start must replace stopCh with a new channel, not reuse the old one")
+
+	select {
+	case <-newCh:
+		t.Fatal("the stopCh Start installs must not already be closed")
+	default:
+		// Good: a fresh channel, not yet signalled.
+	}
+
+	// A loop started against this fresh channel must not see it as already
+	// stopped - the exact failure mode the bug produced.
+	select {
+	case <-newCh:
+		t.Fatal("a loop reading the fresh stopCh must not exit immediately")
+	default:
+	}
+}
