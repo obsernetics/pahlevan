@@ -176,6 +176,27 @@ docker inspect --format '{{index .RepoDigests 0}}' \
                 <!--pahlevan:sitegen releases-->
                 <article class="release">
                     <div class="release-head">
+                        <h3 class="release-version">3.8.6</h3>
+                        <span class="release-date">2026-12-21</span>
+                        <span class="release-pill">In progress</span>
+                    </div>
+                    <div class="change-group">
+                        <h4 class="fixed">Fixed</h4>
+                        <ul>
+                            <li><code>Manager.Start</code>/<code>Manager.Stop</code> in <code>pkg/ebpf</code> silently stopped processing events on a restart. <code>stopCh</code> was created once, in <code>NewManager</code>, and never replaced; <code>Stop</code> closed it, and a later <code>Start</code> on the same <code>Manager</code> handed that already-closed channel to the event loops it spawned, so every one of them saw a stop signal on its very first check and returned immediately. <code>Start</code> still reported success, but nothing it started ever read an event. Nothing currently in the tree restarts a <code>Manager</code> this way, but the lifecycle the exported methods advertise is Start/Stop/Start, and a caller that used it got silent data-plane loss with no error to explain it. <code>Start</code> now makes a fresh <code>stopCh</code> on every call, including one that goes on to fail at <code>AttachPrograms</code>, so no path can hand a later successful <code>Start</code> a channel some earlier <code>Stop</code> already closed. <code>Stop</code> also now waits for every goroutine <code>Start</code> spawned to actually exit before returning, closing the window where a fast-following <code>Start</code> could replace <code>stopCh</code> while a straggler from the previous run still read it. Covered by <code>TestManager_StartAlwaysGivesAFreshStopChannel</code> and <code>TestManager_StopWaitsForEventLoopsBeforeReturning</code> in <code>pkg/ebpf/manager_test.go</code>.</li>
+                            <li>The published site drifted from its source after the 3.8.5 release: <code>pages/changelog.html</code> was eleven lines short of what <code>CHANGELOG.md</code> and <code>hack/sitegen</code> would produce, because the generator was not re-run before that merge. <code>go test ./hack/sitegen/...</code> catches this on every pull request; it had not caught this one because the workflow that runs it triggers on <code>pull_request</code>, not on a push straight to <code>main</code>. Regenerated with <code>go run ./hack/sitegen -write</code>.</li>
+                        </ul>
+                    </div>
+                    <div class="change-group">
+                        <h4 class="changed">Changed</h4>
+                        <ul>
+                            <li>Bumped <code>cel.dev/cel-go</code> (0.33.4 to 0.33.5), <code>github.com/yuin/goldmark</code> (1.8.7 to 1.8.8), <code>github.com/onsi/ginkgo/v2</code> (2.35.0 to 2.39.1) and <code>github.com/onsi/gomega</code> (1.44.0 to 1.47.1). The latter two supersede dependabot's own, narrower-targeted PRs (#255, #254), closed as such. <code>k8s.io/api</code>, <code>k8s.io/apimachinery</code>, <code>k8s.io/client-go</code> and <code>k8s.io/cli-runtime</code> stay on 0.37.4: <code>sigs.k8s.io/controller-runtime</code> v0.25.3, the newest release, still declares <code>k8s.io/api</code> v0.37.0, so bumping the four Kubernetes modules alone without a matching controller-runtime release would pin this tree to two incompatible generations of the same API types.</li>
+                        </ul>
+                    </div>
+                </article>
+
+                <article class="release">
+                    <div class="release-head">
                         <h3 class="release-version">3.8.5</h3>
                         <span class="release-date">2026-12-14</span>
                         <span class="release-pill">Current</span>
@@ -466,6 +487,7 @@ docker inspect --format '{{index .RepoDigests 0}}' \
                     <div class="release-head">
                         <h3 class="release-version">3.5.0</h3>
                         <span class="release-date">2026-09-22</span>
+                        <span class="release-pill">In progress</span>
                     </div>
                     <p class="release-summary">Releases are signed now, and the shipped manifests are sized for real clusters rather than for a demo.</p>
                     <div class="change-group">
@@ -492,6 +514,7 @@ docker inspect --format '{{index .RepoDigests 0}}' \
                     <div class="release-head">
                         <h3 class="release-version">3.4.1</h3>
                         <span class="release-date">2026-09-21</span>
+                        <span class="release-pill">In progress</span>
                     </div>
                     <div class="change-group">
                         <h4 class="changed">Changed</h4>
@@ -511,6 +534,7 @@ docker inspect --format '{{index .RepoDigests 0}}' \
                     <div class="release-head">
                         <h3 class="release-version">3.4.0</h3>
                         <span class="release-date">2026-09-19</span>
+                        <span class="release-pill">In progress</span>
                     </div>
                     <p class="release-summary">The console, and the first answer to rare behaviour. Learning is a wall-clock window, so something a workload does once a day was never in its baseline and was refused like an attack. This release lets an operator declare it, and lets Pahlevan find a CronJob's schedule and learn for long enough to see it.</p>
                     <div class="change-group">
@@ -557,6 +581,7 @@ docker inspect --format '{{index .RepoDigests 0}}' \
                     <div class="release-head">
                         <h3 class="release-version">3.3.3</h3>
                         <span class="release-date">2026-09-14</span>
+                        <span class="release-pill">In progress</span>
                     </div>
                     <div class="change-group">
                         <h4 class="changed">Changed</h4>
@@ -571,6 +596,7 @@ docker inspect --format '{{index .RepoDigests 0}}' \
                     <div class="release-head">
                         <h3 class="release-version">3.3.2</h3>
                         <span class="release-date">2026-09-07</span>
+                        <span class="release-pill">In progress</span>
                     </div>
                     <p class="release-summary">3.3.1 was merged but never tagged, so it was never published and nothing could install it. Its changes are released here.</p>
                     <div class="change-group">
@@ -593,6 +619,7 @@ docker inspect --format '{{index .RepoDigests 0}}' \
                     <div class="release-head">
                         <h3 class="release-version">3.3.0</h3>
                         <span class="release-date">2026-09-07</span>
+                        <span class="release-pill">In progress</span>
                     </div>
                     <div class="change-group">
                         <h4 class="added">Added</h4>
@@ -625,6 +652,7 @@ docker inspect --format '{{index .RepoDigests 0}}' \
                     <div class="release-head">
                         <h3 class="release-version">3.2.0</h3>
                         <span class="release-date">2026-09-06</span>
+                        <span class="release-pill">In progress</span>
                     </div>
                     <div class="change-group">
                         <h4 class="added">Added</h4>
@@ -650,6 +678,7 @@ docker inspect --format '{{index .RepoDigests 0}}' \
                     <div class="release-head">
                         <h3 class="release-version">3.1.0</h3>
                         <span class="release-date">2026-09-01</span>
+                        <span class="release-pill">In progress</span>
                     </div>
                     <div class="change-group">
                         <h4 class="added">Added</h4>
@@ -681,6 +710,7 @@ docker inspect --format '{{index .RepoDigests 0}}' \
                     <div class="release-head">
                         <h3 class="release-version">3.0.0</h3>
                         <span class="release-date">2026-08-31</span>
+                        <span class="release-pill">In progress</span>
                     </div>
                     <p class="release-summary">Two hundred and twenty-five commits since 2.0.0. The theme, unintentionally, is honesty: a large share of this release is the discovery and removal of things that looked like they worked and did not. Where a feature could be implemented it was; where it could not, it now says so.</p>
                     <p class="release-summary">This is a major release for two reasons, both listed under Breaking changes: the gRPC event stream will not start unauthenticated any more, and the module now requires Go 1.26.</p>
@@ -757,6 +787,7 @@ docker inspect --format '{{index .RepoDigests 0}}' \
                     <div class="release-head">
                         <h3 class="release-version">2.0.0</h3>
                         <span class="release-date">2026-08-14</span>
+                        <span class="release-pill">In progress</span>
                     </div>
                     <p class="release-summary">Pahlevan 2.0.0 is a redesign. The single all-in-one operator is replaced by a privileged per-node agent plus an unprivileged, leader-elected control plane, and the eBPF data plane moved from placeholder code to real CO-RE programs that observe and deny in the kernel.</p>
                     <div class="change-group">
@@ -819,6 +850,7 @@ docker inspect --format '{{index .RepoDigests 0}}' \
                     <div class="release-head">
                         <h3 class="release-version">1.0.0</h3>
                         <span class="release-date">2025-09-25</span>
+                        <span class="release-pill">In progress</span>
                     </div>
                     <div class="change-group">
                         <h4 class="added">Added</h4>
