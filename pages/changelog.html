@@ -176,6 +176,26 @@ docker inspect --format '{{index .RepoDigests 0}}' \
                 <!--pahlevan:sitegen releases-->
                 <article class="release">
                     <div class="release-head">
+                        <h3 class="release-version">3.8.7</h3>
+                        <span class="release-date">2026-12-28</span>
+                        <span class="release-pill">In progress</span>
+                    </div>
+                    <div class="change-group">
+                        <h4 class="added">Added</h4>
+                        <ul>
+                            <li>Unit tests and benchmarks for <code>NetworkEvent.IsDenied</code>, <code>NetworkEvent.WouldDeny</code>, <code>NetworkEvent.WasKilled</code> and <code>ProcessEvent.WouldDeny</code> in <code>pkg/ebpf</code>. These are the accessors every exporter uses to decide whether a network or exec event was refused, would have been refused under <code>Audit</code>, or ended in a kill signal, and they had no test of their own: <code>FileEvent</code> and <code>CapabilityEvent</code> already had the equivalent tests, <code>NetworkEvent</code> and <code>ProcessEvent</code> did not.</li>
+                        </ul>
+                    </div>
+                    <div class="change-group">
+                        <h4 class="changed">Changed</h4>
+                        <ul>
+                            <li>Bumped <code>github.com/onsi/ginkgo/v2</code> (v2.39.1 to v2.41.0) and <code>github.com/onsi/gomega</code> (v1.47.1 to v1.47.6).</li>
+                        </ul>
+                    </div>
+                </article>
+
+                <article class="release">
+                    <div class="release-head">
                         <h3 class="release-version">3.8.6</h3>
                         <span class="release-date">2026-12-21</span>
                         <span class="release-pill">Current</span>

@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.8.7] - 2026-12-28
+
+### Added
+
+- Unit tests and benchmarks for `NetworkEvent.IsDenied`, `NetworkEvent.WouldDeny`,
+  `NetworkEvent.WasKilled` and `ProcessEvent.WouldDeny` in `pkg/ebpf`. These are
+  the accessors every exporter uses to decide whether a network or exec event
+  was refused, would have been refused under `Audit`, or ended in a kill
+  signal, and they had no test of their own: `FileEvent` and `CapabilityEvent`
+  already had the equivalent tests, `NetworkEvent` and `ProcessEvent` did not.
+
+### Changed
+
+- Bumped `github.com/onsi/ginkgo/v2` (v2.39.1 to v2.41.0) and
+  `github.com/onsi/gomega` (v1.47.1 to v1.47.6).
+
 ## [3.8.6] - 2026-12-21
 
 ### Fixed
