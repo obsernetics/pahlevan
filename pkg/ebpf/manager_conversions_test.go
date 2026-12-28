@@ -56,6 +56,38 @@ func TestCapabilityEvent_WasKilled(t *testing.T) {
 	assert.True(t, (&CapabilityEvent{Flags: KilledFlag}).WasKilled())
 }
 
+// --- NetworkEvent flag methods ---
+
+func TestNetworkEvent_IsDenied(t *testing.T) {
+	assert.False(t, (&NetworkEvent{}).IsDenied())
+	assert.True(t, (&NetworkEvent{Direction: DeniedDirection}).IsDenied())
+}
+
+func TestNetworkEvent_WouldDeny(t *testing.T) {
+	assert.False(t, (&NetworkEvent{}).WouldDeny())
+	assert.True(t, (&NetworkEvent{Direction: WouldDenyDirection}).WouldDeny())
+	// Mutually exclusive with IsDenied by construction, but the accessor
+	// itself only looks at its own bit.
+	ev := &NetworkEvent{Direction: DeniedDirection}
+	assert.False(t, ev.WouldDeny())
+}
+
+func TestNetworkEvent_WasKilled(t *testing.T) {
+	assert.False(t, (&NetworkEvent{}).WasKilled())
+	assert.True(t, (&NetworkEvent{Direction: KilledDirection}).WasKilled())
+}
+
+// --- ProcessEvent.WouldDeny ---
+
+func TestProcessEvent_WouldDeny(t *testing.T) {
+	assert.False(t, (&ProcessEvent{}).WouldDeny())
+	assert.True(t, (&ProcessEvent{Flags: WouldDenyFlag}).WouldDeny())
+	// Mutually exclusive with IsDenied by construction, but the accessor
+	// itself only looks at its own bit.
+	ev := &ProcessEvent{Flags: DeniedFlag}
+	assert.False(t, ev.WouldDeny())
+}
+
 // --- enforcementSpecFor ---
 
 func TestEnforcementSpecFor(t *testing.T) {
@@ -174,5 +206,37 @@ func BenchmarkConvertToEBPFPolicy(b *testing.B) {
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
 		_ = convertToEBPFPolicy(policy)
+	}
+}
+
+func BenchmarkNetworkEvent_IsDenied(b *testing.B) {
+	ev := &NetworkEvent{Direction: DeniedDirection}
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		_ = ev.IsDenied()
+	}
+}
+
+func BenchmarkNetworkEvent_WouldDeny(b *testing.B) {
+	ev := &NetworkEvent{Direction: WouldDenyDirection}
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		_ = ev.WouldDeny()
+	}
+}
+
+func BenchmarkNetworkEvent_WasKilled(b *testing.B) {
+	ev := &NetworkEvent{Direction: KilledDirection}
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		_ = ev.WasKilled()
+	}
+}
+
+func BenchmarkProcessEvent_WouldDeny(b *testing.B) {
+	ev := &ProcessEvent{Flags: WouldDenyFlag}
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		_ = ev.WouldDeny()
 	}
 }
