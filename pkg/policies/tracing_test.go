@@ -53,7 +53,7 @@ func TestGeneratePolicy_IsTracedWithWorkloadIdentity(t *testing.T) {
 	sl := learner.NewSyscallLearner(10, 0.7, time.Minute, 5)
 	ref := learner.WorkloadReference{Kind: "Deployment", Name: "checkout", Namespace: "prod"}
 	require.NoError(t, sl.StartLearning(context.Background(), "c1", ref, &policyv1alpha1.PahlevanPolicy{}))
-	_, err := sl.GenerateProfile("c1")
+	_, err := sl.GenerateProfile(context.Background(), "c1")
 	require.NoError(t, err)
 
 	ee := NewEnforcementEngine(nil, sl)

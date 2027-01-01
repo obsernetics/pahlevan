@@ -321,7 +321,7 @@ func (r *ContainerLearnerReconciler) startLearningForContainer(
 // reconciler noticing - shows up as a start span with no matching stop, which
 // no counter would ever reveal.
 func (r *ContainerLearnerReconciler) stopLearningForContainer(ctx context.Context, containerID string) (err error) {
-	_, span := observability.StartSpan(ctx, observability.SpanLearningStop,
+	ctx, span := observability.StartSpan(ctx, observability.SpanLearningStop,
 		observability.AttrContainerID.String(containerID))
 	defer func() { observability.EndSpan(span, err) }()
 
@@ -334,7 +334,7 @@ func (r *ContainerLearnerReconciler) stopLearningForContainer(ctx context.Contex
 	}
 
 	// Stop learning with the syscall learner
-	if serr := r.SyscallLearner.StopLearning(containerID); serr != nil {
+	if serr := r.SyscallLearner.StopLearning(ctx, containerID); serr != nil {
 		return fmt.Errorf("failed to stop learning: %w", serr)
 	}
 

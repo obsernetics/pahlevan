@@ -36,7 +36,7 @@ func seedLearnerProfile(t *testing.T, containerID string) *learner.SyscallLearne
 	sl := learner.NewSyscallLearner(10, 0.7, time.Minute, 5)
 	ref := learner.WorkloadReference{Kind: "Deployment", Name: "app", Namespace: "default"}
 	require.NoError(t, sl.StartLearning(context.Background(), containerID, ref, &policyv1alpha1.PahlevanPolicy{}))
-	_, err := sl.GenerateProfile(containerID)
+	_, err := sl.GenerateProfile(context.Background(), containerID)
 	require.NoError(t, err)
 	return sl
 }

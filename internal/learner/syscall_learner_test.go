@@ -238,7 +238,7 @@ func TestGenerateProfile(t *testing.T) {
 	sl := newTestLearner()
 	startContainer(t, sl, "c1")
 
-	if _, err := sl.GenerateProfile("missing"); err == nil {
+	if _, err := sl.GenerateProfile(context.Background(), "missing"); err == nil {
 		t.Fatal("expected error for unknown container")
 	}
 
@@ -249,7 +249,7 @@ func TestGenerateProfile(t *testing.T) {
 	}
 	_ = sl.RecordLifecycleEvent("c1", EventInitCompleted, nil)
 
-	profile, err := sl.GenerateProfile("c1")
+	profile, err := sl.GenerateProfile(context.Background(), "c1")
 	if err != nil {
 		t.Fatalf("GenerateProfile: %v", err)
 	}
@@ -293,7 +293,7 @@ func TestGenerateProfile_HighConfidenceThresholdFiltersOut(t *testing.T) {
 	for i := 0; i < 5; i++ {
 		_ = sl.ProcessSyscallEvent(&ebpf.SyscallEvent{ContainerID: "c1", SyscallNr: 1, Comm: "app"})
 	}
-	profile, err := sl.GenerateProfile("c1")
+	profile, err := sl.GenerateProfile(context.Background(), "c1")
 	if err != nil {
 		t.Fatalf("GenerateProfile: %v", err)
 	}
@@ -323,7 +323,7 @@ func TestStopLearning(t *testing.T) {
 		_ = sl.ProcessSyscallEvent(&ebpf.SyscallEvent{ContainerID: "c1", SyscallNr: 1, Comm: "app"})
 	}
 
-	if err := sl.StopLearning("c1"); err != nil {
+	if err := sl.StopLearning(context.Background(), "c1"); err != nil {
 		t.Fatalf("StopLearning: %v", err)
 	}
 	// State removed; a generated profile persists.
@@ -335,7 +335,7 @@ func TestStopLearning(t *testing.T) {
 	}
 
 	// Stopping a missing container errors.
-	if err := sl.StopLearning("c1"); err == nil {
+	if err := sl.StopLearning(context.Background(), "c1"); err == nil {
 		t.Fatal("expected error stopping already-stopped container")
 	}
 }
@@ -710,7 +710,7 @@ func BenchmarkGenerateProfile(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		if _, err := sl.GenerateProfile("bench"); err != nil {
+		if _, err := sl.GenerateProfile(context.Background(), "bench"); err != nil {
 			b.Fatalf("GenerateProfile: %v", err)
 		}
 	}

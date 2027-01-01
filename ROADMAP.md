@@ -357,8 +357,15 @@ polish item.
   deleted: a second hand-rolled tracer whose spans went into a map nothing read
   and nothing pruned, a `Traces` field that handed every exporter an empty
   slice forever, and a `TracerProvider` built with zero span processors that
-  reported tracing as enabled. Still uninstrumented:
-  `internal/learner.SyscallLearner` itself.
+  reported tracing as enabled. `internal/learner.SyscallLearner` is now
+  instrumented too - starting and stopping a container's learning window, each
+  scheduled phase transition as its own root span with the transition recorded
+  as an event, and profile generation whichever of its two call sites reaches
+  it - though that engine, like `pkg/policies.EnforcementEngine` it can feed,
+  is constructed only by the integration test framework today, never by the
+  agent or the operator; see `warnInertFields` in `internal/policy/translate.go`
+  for the fields that depend on it and do nothing in a real deployment as a
+  result.
 - **Done in the tree: the `policyRef` field is populated.** `ContainerProfile`
   declared it from the start and nothing ever set it: the live controller
   (`internal/adaptive`) never copied the resolver's answer into the spec, so
