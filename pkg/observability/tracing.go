@@ -94,6 +94,25 @@ const (
 	// SpanLifecyclePhase covers a workload lifecycle phase change in the
 	// enforcement engine.
 	SpanLifecyclePhase = "pahlevan.enforcement.lifecycle"
+
+	// SpanSyscallLearnerStart covers internal/learner.SyscallLearner opening
+	// its own per-container learning state. Distinct from SpanLearningStart,
+	// which covers the controller deciding to start learning at all: a
+	// container can have one without the other, since the controller's
+	// SyscallLearner is optional and a test can drive this learner directly.
+	SpanSyscallLearnerStart = "pahlevan.learner.start"
+	// SpanSyscallLearnerPhase covers one scheduled phase transition
+	// (bootstrap, runtime, stabilizing, profile generated). It runs on its
+	// own goroutine, detached from whichever call triggered it, so it is
+	// always its own root span rather than a child of one.
+	SpanSyscallLearnerPhase = "pahlevan.learner.phase"
+	// SpanSyscallLearnerProfile covers building a LearningProfile from one
+	// container's accumulated observations.
+	SpanSyscallLearnerProfile = "pahlevan.learner.profile_generate"
+	// SpanSyscallLearnerStop covers closing a container's learning state,
+	// including the final profile generation StopLearning performs when one
+	// was not already generated.
+	SpanSyscallLearnerStop = "pahlevan.learner.stop"
 )
 
 // Span event names.

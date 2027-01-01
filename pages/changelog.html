@@ -176,6 +176,34 @@ docker inspect --format '{{index .RepoDigests 0}}' \
                 <!--pahlevan:sitegen releases-->
                 <article class="release">
                     <div class="release-head">
+                        <h3 class="release-version">3.8.8</h3>
+                        <span class="release-date">2027-01-01</span>
+                        <span class="release-pill">In progress</span>
+                    </div>
+                    <div class="change-group">
+                        <h4 class="added">Added</h4>
+                        <ul>
+                            <li>Tracing for <code>internal/learner.SyscallLearner</code>: starting and stopping a container's learning window, each scheduled phase transition (its own root span, since it runs on a detached goroutine), and profile generation, whichever of its two call sites reaches it. Matches the pattern already used for the controller's own learning lifecycle and the enforcement engine's policy generation. This engine is constructed only by the integration test framework today, not by the agent or the operator (see <code>warnInertFields</code> in <code>internal/policy/translate.go</code>), so the new spans trace a real but not yet wired-in component.</li>
+                        </ul>
+                    </div>
+                    <div class="change-group">
+                        <h4 class="changed">Changed</h4>
+                        <ul>
+                            <li>Bumped <code>github.com/creack/pty</code> 1.1.24 to 1.1.25, <code>github.com/onsi/ginkgo/v2</code> 2.41.0 to 2.41.1 and <code>github.com/onsi/gomega</code> 1.47.6 to 1.47.7. <code>k8s.io/api</code>, <code>k8s.io/apimachinery</code>, <code>k8s.io/client-go</code> and <code>k8s.io/cli-runtime</code> stay at 0.37.4: <code>sigs.k8s.io/controller-runtime</code> 0.25.3, the latest release, still pins <code>k8s.io/api</code> v0.37.0 and declares <code>go 1.26.0</code>, while <code>k8s.io/api</code> v0.38.0 requires <code>go 1.27.0</code>. Bumping the <code>k8s.io/*</code> family now would outrun what controller-runtime supports, the same mismatch that left PRs #257-260 unmergeable.</li>
+                            <li>Fixed the Helm chart's <code>annotations.images</code> metadata, which had drifted to <code>v3.8.5</code> while <code>version</code>/<code>appVersion</code> moved on; it now tracks the same version as the rest of <code>Chart.yaml</code>.</li>
+                        </ul>
+                    </div>
+                    <div class="change-group">
+                        <h4 class="removed">Removed</h4>
+                        <ul>
+                            <li><code>pkg/policies/types.go</code>'s <code>AttackSurfaceAnalyzer</code>, <code>RiskFactor</code>, <code>AttackSurfaceDimension</code>, <code>MitigationStrategy</code>, <code>ThreatVector</code> and <code>ComplianceFramework</code> types, and the test file that existed only to test them. Nothing in the agent, the operator or the controllers ever constructed any of it; the attack surface analysis that actually runs is <code>pkg/visualization.AttackSurfaceAnalyzer</code>, wired into <code>internal/controller/attack_surface_controller.go</code>.</li>
+                            <li><code>pkg/observability/types.go</code>'s <code>ObservabilityManager</code>, <code>SecurityMetrics</code>, <code>Alert</code>, <code>AlertManager</code>, <code>HealthCheck</code> and <code>MetricsCollector</code> types, for the same reason: the real <code>observability.Manager</code>, <code>Exporter</code>, <code>AlertRule</code> and <code>ObservabilityData</code> types live in <code>manager.go</code> and are what <code>cmd/pahlevan-agent</code>, <code>cmd/pahlevan-operator</code> and the controllers actually use. <code>pkg/integration</code>'s mock observability manager now defines its own small types instead of borrowing these.</li>
+                        </ul>
+                    </div>
+                </article>
+
+                <article class="release">
+                    <div class="release-head">
                         <h3 class="release-version">3.8.7</h3>
                         <span class="release-date">2026-12-28</span>
                         <span class="release-pill">Current</span>

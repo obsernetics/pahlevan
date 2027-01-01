@@ -7,6 +7,51 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.8.8] - 2027-01-01
+
+### Added
+
+- Tracing for `internal/learner.SyscallLearner`: starting and stopping a
+  container's learning window, each scheduled phase transition (its own root
+  span, since it runs on a detached goroutine), and profile generation,
+  whichever of its two call sites reaches it. Matches the pattern already
+  used for the controller's own learning lifecycle and the enforcement
+  engine's policy generation. This engine is constructed only by the
+  integration test framework today, not by the agent or the operator (see
+  `warnInertFields` in `internal/policy/translate.go`), so the new spans
+  trace a real but not yet wired-in component.
+
+### Changed
+
+- Bumped `github.com/creack/pty` 1.1.24 to 1.1.25, `github.com/onsi/ginkgo/v2`
+  2.41.0 to 2.41.1 and `github.com/onsi/gomega` 1.47.6 to 1.47.7.
+  `k8s.io/api`, `k8s.io/apimachinery`, `k8s.io/client-go` and
+  `k8s.io/cli-runtime` stay at 0.37.4: `sigs.k8s.io/controller-runtime`
+  0.25.3, the latest release, still pins `k8s.io/api` v0.37.0 and declares
+  `go 1.26.0`, while `k8s.io/api` v0.38.0 requires `go 1.27.0`. Bumping the
+  `k8s.io/*` family now would outrun what controller-runtime supports, the
+  same mismatch that left PRs #257-260 unmergeable.
+- Fixed the Helm chart's `annotations.images` metadata, which had drifted to
+  `v3.8.5` while `version`/`appVersion` moved on; it now tracks the same
+  version as the rest of `Chart.yaml`.
+
+### Removed
+
+- `pkg/policies/types.go`'s `AttackSurfaceAnalyzer`, `RiskFactor`,
+  `AttackSurfaceDimension`, `MitigationStrategy`, `ThreatVector` and
+  `ComplianceFramework` types, and the test file that existed only to test
+  them. Nothing in the agent, the operator or the controllers ever
+  constructed any of it; the attack surface analysis that actually runs is
+  `pkg/visualization.AttackSurfaceAnalyzer`, wired into
+  `internal/controller/attack_surface_controller.go`.
+- `pkg/observability/types.go`'s `ObservabilityManager`, `SecurityMetrics`,
+  `Alert`, `AlertManager`, `HealthCheck` and `MetricsCollector` types, for
+  the same reason: the real `observability.Manager`, `Exporter`, `AlertRule`
+  and `ObservabilityData` types live in `manager.go` and are what
+  `cmd/pahlevan-agent`, `cmd/pahlevan-operator` and the controllers actually
+  use. `pkg/integration`'s mock observability manager now defines its own
+  small types instead of borrowing these.
+
 ## [3.8.7] - 2026-12-28
 
 ### Added

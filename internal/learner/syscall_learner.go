@@ -12,6 +12,7 @@ import (
 
 	policyv1alpha1 "github.com/obsernetics/pahlevan/pkg/apis/policy/v1alpha1"
 	"github.com/obsernetics/pahlevan/pkg/ebpf"
+	"github.com/obsernetics/pahlevan/pkg/observability"
 )
 
 // SyscallLearner implements adaptive syscall learning and baseline profiling
@@ -275,7 +276,13 @@ func NewSyscallLearner(
 	}
 }
 
-func (sl *SyscallLearner) StartLearning(ctx context.Context, containerID string, workloadRef WorkloadReference, policy *policyv1alpha1.PahlevanPolicy) error {
+func (sl *SyscallLearner) StartLearning(ctx context.Context, containerID string, workloadRef WorkloadReference, policy *policyv1alpha1.PahlevanPolicy) (err error) {
+	_, span := observability.StartSpan(ctx, observability.SpanSyscallLearnerStart,
+		observability.AttrContainerID.String(containerID),
+		observability.AttrWorkload.String(workloadRef.Name),
+		observability.AttrWorkloadKind.String(workloadRef.Kind))
+	defer func() { observability.EndSpan(span, err) }()
+
 	sl.mu.Lock()
 	defer sl.mu.Unlock()
 
@@ -482,7 +489,7 @@ func (sl *SyscallLearner) RecordLifecycleEvent(containerID string, event Lifecyc
 	return nil
 }
 
-func (sl *SyscallLearner) GenerateProfile(containerID string) (*LearningProfile, error) {
+func (sl *SyscallLearner) GenerateProfile(ctx context.Context, containerID string) (*LearningProfile, error) {
 	// A full write lock is required: this method stores the generated profile
 	// into sl.learningProfiles. (It previously took only an RLock, which both
 	// raced on that write and deadlocked when StopLearning - already holding the
@@ -490,18 +497,22 @@ func (sl *SyscallLearner) GenerateProfile(containerID string) (*LearningProfile,
 	sl.mu.Lock()
 	defer sl.mu.Unlock()
 
-	return sl.generateProfileLocked(containerID)
+	return sl.generateProfileLocked(ctx, containerID)
 }
 
 // generateProfileLocked builds and stores the learning profile for a container.
 // The caller must already hold sl.mu (write lock).
-func (sl *SyscallLearner) generateProfileLocked(containerID string) (*LearningProfile, error) {
+func (sl *SyscallLearner) generateProfileLocked(ctx context.Context, containerID string) (profile *LearningProfile, err error) {
+	_, span := observability.StartSpan(ctx, observability.SpanSyscallLearnerProfile,
+		observability.AttrContainerID.String(containerID))
+	defer func() { observability.EndSpan(span, err) }()
+
 	state, exists := sl.containers[containerID]
 	if !exists {
 		return nil, fmt.Errorf("container not found in learning state: %s", containerID)
 	}
 
-	profile := &LearningProfile{
+	profile = &LearningProfile{
 		ContainerID:         containerID,
 		WorkloadRef:         state.WorkloadRef,
 		GeneratedAt:         time.Now(),
@@ -599,7 +610,11 @@ func (sl *SyscallLearner) GetProfile(containerID string) (*LearningProfile, erro
 	return profile, nil
 }
 
-func (sl *SyscallLearner) StopLearning(containerID string) error {
+func (sl *SyscallLearner) StopLearning(ctx context.Context, containerID string) (err error) {
+	ctx, span := observability.StartSpan(ctx, observability.SpanSyscallLearnerStop,
+		observability.AttrContainerID.String(containerID))
+	defer func() { observability.EndSpan(span, err) }()
+
 	sl.mu.Lock()
 	defer sl.mu.Unlock()
 
@@ -618,7 +633,7 @@ func (sl *SyscallLearner) StopLearning(containerID string) error {
 	// Generate final profile if not already done. Call the lock-free helper
 	// because we already hold the write lock here.
 	if state.Phase != PhaseProfileGenerated {
-		_, err := sl.generateProfileLocked(containerID)
+		_, err := sl.generateProfileLocked(ctx, containerID)
 		if err != nil {
 			return fmt.Errorf("failed to generate final profile: %w", err)
 		}
@@ -633,6 +648,14 @@ func (sl *SyscallLearner) StopLearning(containerID string) error {
 func (sl *SyscallLearner) schedulePhaseTransition(containerID string, newPhase LearningPhase, delay time.Duration) {
 	time.Sleep(delay)
 
+	// This runs on its own goroutine, detached from whatever call scheduled
+	// it, so there is no caller context to extend; it is always its own root
+	// span rather than a child of StartLearning's or checkPhaseTransition's.
+	_, span := observability.StartSpan(context.Background(), observability.SpanSyscallLearnerPhase,
+		observability.AttrContainerID.String(containerID),
+		observability.AttrPhaseTo.String(string(newPhase)))
+	defer func() { observability.EndSpan(span, nil) }()
+
 	sl.mu.Lock()
 	defer sl.mu.Unlock()
 
@@ -640,6 +663,9 @@ func (sl *SyscallLearner) schedulePhaseTransition(containerID string, newPhase L
 	if !exists {
 		return
 	}
+
+	from := state.Phase
+	observability.RecordPhaseTransition(span, string(from), string(newPhase), "scheduled transition")
 
 	state.Phase = newPhase
 	state.transitionPending = false
