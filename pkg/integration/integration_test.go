@@ -12,8 +12,31 @@ import (
 
 	"github.com/obsernetics/pahlevan/pkg/ebpf"
 	"github.com/obsernetics/pahlevan/pkg/learner"
-	"github.com/obsernetics/pahlevan/pkg/observability"
 )
+
+// mockSecurityMetrics and mockAlert stand in for the shape the real
+// observability.Manager exposes; this test drives MockObservabilityManager
+// through its own interface rather than the manager's, so it needs no
+// dependency on that package's types.
+type mockSecurityMetrics struct {
+	ViolationCounts map[string]uint64
+	LastUpdate      time.Time
+}
+
+type mockAlertType string
+
+const mockAlertTypeViolation mockAlertType = "violation"
+
+type mockAlertSeverity string
+
+const mockSeverityMedium mockAlertSeverity = "medium"
+
+type mockAlert struct {
+	Type      mockAlertType
+	Message   string
+	Timestamp time.Time
+	Severity  mockAlertSeverity
+}
 
 // MockEBPFManager implements a mock eBPF manager for integration testing
 type MockEBPFManager struct {
@@ -218,14 +241,14 @@ func (m *MockLearningEngine) GetProfile(containerID string) *learner.LearningPro
 type MockObservabilityManager struct {
 	mock.Mock
 	mu      sync.Mutex
-	metrics map[string]*observability.SecurityMetrics
-	alerts  []*observability.Alert
+	metrics map[string]*mockSecurityMetrics
+	alerts  []*mockAlert
 }
 
 func NewMockObservabilityManager() *MockObservabilityManager {
 	return &MockObservabilityManager{
-		metrics: make(map[string]*observability.SecurityMetrics),
-		alerts:  make([]*observability.Alert, 0),
+		metrics: make(map[string]*mockSecurityMetrics),
+		alerts:  make([]*mockAlert, 0),
 	}
 }
 
@@ -241,28 +264,28 @@ func (m *MockObservabilityManager) RecordViolation(containerID string, violation
 		}
 		metrics.ViolationCounts["total"]++
 	} else {
-		m.metrics[containerID] = &observability.SecurityMetrics{
+		m.metrics[containerID] = &mockSecurityMetrics{
 			ViolationCounts: map[string]uint64{"total": 1},
 			LastUpdate:      time.Now(),
 		}
 	}
 }
 
-func (m *MockObservabilityManager) CreateAlert(alertType observability.AlertType, message string) {
+func (m *MockObservabilityManager) CreateAlert(alertType mockAlertType, message string) {
 	m.Called(alertType, message)
 
-	alert := &observability.Alert{
+	alert := &mockAlert{
 		Type:      alertType,
 		Message:   message,
 		Timestamp: time.Now(),
-		Severity:  observability.SeverityMedium,
+		Severity:  mockSeverityMedium,
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.alerts = append(m.alerts, alert)
 }
 
-func (m *MockObservabilityManager) GetMetrics(containerID string) *observability.SecurityMetrics {
+func (m *MockObservabilityManager) GetMetrics(containerID string) *mockSecurityMetrics {
 	m.Called(containerID)
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -399,7 +422,7 @@ func TestLearningToEnforcementTransition(t *testing.T) {
 	// This would normally trigger a policy violation in a real system
 	ebpfManager.SimulateSyscallEvent(suspiciousSyscall)
 	obsManager.RecordViolation(containerID, "Unexpected syscall: ptrace")
-	obsManager.CreateAlert(observability.AlertTypeViolation, "Suspicious syscall detected")
+	obsManager.CreateAlert(mockAlertTypeViolation, "Suspicious syscall detected")
 
 	// Verify violation was recorded
 	metrics := obsManager.GetMetrics(containerID)
